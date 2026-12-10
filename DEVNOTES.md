@@ -67,3 +67,7 @@ State of the project, so work can continue in a new session without the chat his
   filmed frame by frame; the app parts are real screenshots of the running app (Edge driven by Playwright), joined with
   ffmpeg. Recorded with GLM-4.6V-Flash on the processor (the GPU wasn't reachable from the recording session), so the
   wait before the answer is skipped and the answer is marked "sped up 13x" in the video.
+- 2026-12-10 (later): replaced by a 30-second cut filmed on the RTX 5060 (app started from the desktop shortcut,
+  so CUDA was visible; GLM-4.6V-Flash, Quick answer 18 s real time, shown at 2.5x). Topics kept to the load-forecasting
+  papers. README shows docs/demo.webp (1080p, 30 fps animated WebP, plays inline on GitHub) linking to docs/demo.mp4.
+  The Ask tab's example questions and the Find placeholders were made field-neutral at the same time.

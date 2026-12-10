@@ -3,10 +3,10 @@
 **[⬇️ Download Research Assistant for Windows](https://github.com/Haider-Ontor/local-research-assistant/releases/latest/download/ResearchAssistant-Setup.exe)** - one installer (`ResearchAssistant-Setup.exe`); run it and it sets up everything. Windows 10/11, 64-bit, no administrator rights. ([All versions and release notes](https://github.com/Haider-Ontor/local-research-assistant/releases))
 
 <p align="center">
-  <a href="docs/demo.mp4"><img src="docs/demo-preview.gif" width="860"
-     alt="Demo: asking a question about your own papers and getting an answer that cites each paper, all on your own computer"></a>
-  <br><b><a href="docs/demo.mp4">▶ Watch the 1&frac34;-minute demo</a></b> - the problem, how the local AI solves it,
-  what it can do, and why it's useful (recorded on a real library of 105 papers).
+  <a href="docs/demo.mp4"><img src="docs/demo.webp" width="100%"
+     alt="30-second demo: asking a question about your own papers and getting an answer that cites each paper, on your own computer"></a>
+  <br><sub>30-second demo, filmed in the app on an NVIDIA RTX 5060 laptop GPU (the answer is sped up 2&times;) ·
+  <a href="docs/demo.mp4">MP4 version</a></sub>
 </p>
 
 A private, offline "ChatPDF" for your research library. It reads every PDF in your Zotero library and in your
