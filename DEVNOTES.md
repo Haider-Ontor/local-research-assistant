@@ -61,3 +61,9 @@ State of the project, so work can continue in a new session without the chat his
 - Laptop test: Ryzen 7 260 / Radeon 780M (Vulkan0, 8327 MiB) ran Qwen3.5-9B Q4_K_M fully on the iGPU:
   pp1024 143 t/s, tg 5.7 t/s (processor only: pp512 64, tg 4.0). Integrated graphics keeps 1.5 GB spare (models.plan)
   and uses the engine's free figure: without that, chat + search model + vision ran out of shared memory. (This shell can't see the RTX 5060 through Vulkan or nvidia-smi - sandbox.)
+
+## Demo video (2026-12-10)
+- `docs/demo.mp4` (1080p, 1:47) and `docs/demo-preview.gif` (25 s, for the README). Story cards were drawn as HTML and
+  filmed frame by frame; the app parts are real screenshots of the running app (Edge driven by Playwright), joined with
+  ffmpeg. Recorded with GLM-4.6V-Flash on the processor (the GPU wasn't reachable from the recording session), so the
+  wait before the answer is skipped and the answer is marked "sped up 13x" in the video.
