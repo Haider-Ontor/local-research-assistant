@@ -47,7 +47,7 @@ SelectDirDesc=AI models are large (1-20 GB) and are saved inside this folder. Ch
 Name: "desktopicon"; Description: "Create a desktop shortcut"
 
 [Files]
-Source: "..\*"; DestDir: "{app}"; Excludes: "\.git,\.github,\dist,\installer,\data,\engine,\models,\.venv,\tools\uv,\tools\python,\tools\uv-cache,\local_settings.py,__pycache__,*.pyc"; Flags: recursesubdirs createallsubdirs ignoreversion
+Source: "..\*"; DestDir: "{app}"; Excludes: "\.git,\.github,\dist,\docs,\installer,\data,\engine,\models,\.venv,\tools\uv,\tools\python,\tools\uv-cache,\local_settings.py,__pycache__,*.pyc"; Flags: recursesubdirs createallsubdirs ignoreversion
 
 [Icons]
 Name: "{userprograms}\Research Assistant"; Filename: "{app}\Start Research Assistant.bat"; WorkingDir: "{app}"; IconFilename: "{app}\icon.ico"; Comment: "Chat with your research papers"

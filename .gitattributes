@@ -1,3 +1,5 @@
 * text=auto
 *.bat text eol=crlf
 *.ico binary
+# not part of the app: left out of ResearchAssistant.zip (git archive)
+docs/ export-ignore
