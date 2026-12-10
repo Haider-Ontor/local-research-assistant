@@ -798,10 +798,10 @@ with tab_ask, chat_area:
         st.markdown("#### Ask anything about your papers")
         st.caption("Facts come from your PDFs, each tied to a paper and page. In Explain mode the model also explains "
                    "terms, physics and why it matters - those sentences carry no citation number. "
-                   "Examples: *Why does permittivity differ between calcium oxalate and struvite stones?* · "
-                   "*How does an open-ended coaxial probe measure permittivity?* · "
-                   "*Which of my papers used a split-ring resonator, and what did they measure?* · "
-                   "*Compare the deep-learning models used for short-term load forecasting.*" + scope_note)
+                   "Examples: *Which deep-learning models did my papers use for load forecasting, and how accurate were they?* · "
+                   "*What sample sizes and methods did these studies use?* · "
+                   "*Explain the main equation in this paper.* · "
+                   "*Where do these papers disagree, and why?*" + scope_note)
     for mi, m in enumerate(ss.messages):
         with st.chat_message(m["role"]):
             st.markdown(render_answer(m["content"], m.get("unverified", ())) if m["role"] == "assistant" else m["content"],
@@ -906,8 +906,8 @@ with tab_find:
     fig_mode = find_mode.startswith("🖼")
     fq = st.text_input("Search the captions of every table and figure (instant, no AI)" if fig_mode else
                        "Search every page of every paper (instant, no AI)", key="find_q",
-                       placeholder="e.g.  Cole-Cole fit   ·   S21 resonance frequency   ·   load forecast error" if fig_mode else
-                       "e.g.  open-ended coaxial probe calibration   ·   Debye relaxation   ·   2.45 GHz")
+                       placeholder="e.g.  confusion matrix   ·   error vs. epoch   ·   block diagram" if fig_mode else
+                       "e.g.  LSTM   ·   Monte Carlo simulation   ·   95% confidence interval")
     if fig_mode:
         if fq:
             t0 = time.time()
