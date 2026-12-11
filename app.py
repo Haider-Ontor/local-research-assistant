@@ -840,16 +840,18 @@ with tab_ask:
     q = st.chat_input("Ask your papers…") or ss.pop("pending_q", None)
 with tab_ask, chat_area:
     if not ss.messages and not q:
-        st.markdown("#### Ask anything about your papers")
-        st.markdown("<div class='ra-hint'>Answers come from your PDFs, and every fact points to its paper and page - "
-                    "click a citation number to see the passage. In Explain mode the model also explains terms and why "
-                    "they matter; those sentences carry no citation number." + html.escape(scope_note) + "</div>",
-                    unsafe_allow_html=True)
-        st.write("")
-        ex = st.columns(2)
-        for i, text in enumerate(EXAMPLES):
-            ex[i % 2].button(f"💬 {text}", key=f"ex_{i}", on_click=cb_example, args=(text,), width="stretch",
-                             disabled=not papers)
+        # one element, so the first question replaces it at once (no faded leftovers while answering)
+        with st.container():
+            st.markdown("#### Ask anything about your papers")
+            st.markdown("<div class='ra-hint'>Answers come from your PDFs, and every fact points to its paper and page - "
+                        "click a citation number to see the passage. In Explain mode the model also explains terms and why "
+                        "they matter; those sentences carry no citation number." + html.escape(scope_note) + "</div>",
+                        unsafe_allow_html=True)
+            st.write("")
+            ex = st.columns(2)
+            for i, text in enumerate(EXAMPLES):
+                ex[i % 2].button(f"💬 {text}", key=f"ex_{i}", on_click=cb_example, args=(text,), width="stretch",
+                                 disabled=not papers)
     for mi, m in enumerate(ss.messages):
         with st.chat_message(m["role"]):
             st.markdown(render_answer(m["content"], m.get("unverified", ()), cite_key=mi,
