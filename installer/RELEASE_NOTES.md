@@ -9,7 +9,21 @@
 4. The app opens in your browser: choose your papers folder and press **Download and set up** for the AI model it
    suggests for your computer.
 
-Already using Research Assistant 1.2.0 or later? Press **⬆️ Update** in the sidebar. Older copies: run this installer.
+Already using Research Assistant 1.2.0 or later? Press **⬆️ Update** in the sidebar (from 1.5.0 also under **⚙️ Settings → Application updates**). Older copies: run this installer.
+
+## New in 1.5.0 - a redesigned interface
+- **Four themes**: Classic, Swiss Scientific Editorial, Modern Computational Lab and Industrial Architecture. Pick one
+  under **⚙️ Settings → Appearance**; it changes straight away and is remembered. Windows fonts only, nothing downloaded.
+- **⚙️ Settings** (a tab, and a button in the sidebar): appearance, application updates, how your papers are searched,
+  your research context, and privacy and storage - what uses the internet, and where your papers, data, models and
+  engine are kept, with buttons to open each folder.
+- **Answers you can check faster**: every [n] in an answer is a link that jumps to its source, and each source is
+  marked **Cited** or **Read, not cited**. Example questions to start with when the chat is empty.
+- A top bar with your library and whether the local AI is ready and on which graphics chip; a tidier sidebar
+  (AI model, Answers, Search in, Library); tabs wrap onto a second row in narrow windows.
+- **Find** puts the search box first. **Bibliography** separates the export files (.txt, BibTeX .bib, LaTeX .tex)
+  from the formatted list. **🧠 Models** opens with a summary of this computer. The first start shows its steps.
+- A shorter README with a new demo video; the full guide is in `docs/GUIDE.md`.
 
 ## New in 1.4.0
 - **Any AMD Radeon and any Intel Arc** runs the AI: graphics cards, and the integrated graphics of Ryzen and Core Ultra
