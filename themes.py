@@ -143,9 +143,14 @@ div[data-testid="stImage"] img{background:#fff}
          border:1px solid var(--ra-line);border-radius:999px;white-space:nowrap}
 .ra-dot{width:.5rem;height:.5rem;border-radius:50%;background:#2e9d5b;display:inline-block}
 .ra-dot.off{background:#c0392b}
-/* navigation */
-div[data-testid="stTab"] p{font-size:1.02rem;font-weight:600}
-div[data-testid="stTab"]{padding:.55rem .9rem}
+/* navigation: tabs wrap onto a second row on narrow windows instead of hiding behind a scroll arrow */
+div[data-testid="stTabs"] div[role="tablist"]{flex-wrap:wrap;row-gap:.1rem;overflow:visible !important}
+div[data-testid="stTab"] p{font-size:1rem;font-weight:600}
+div[data-testid="stTab"]{padding:.5rem .75rem}
+/* sidebar Settings button (ui_settings.open_button) */
+.ra-navbtn{width:100%;padding:.42rem .75rem;margin:.1rem 0 .2rem;font:inherit;font-weight:600;color:inherit;
+  background:transparent;border:1px solid var(--ra-line);border-radius:.5rem;cursor:pointer;text-align:center}
+.ra-navbtn:hover{border-color:var(--ra-accent);color:var(--ra-accent)}
 /* less empty space above the page */
 div[data-testid="stMainBlockContainer"]{padding-top:2.4rem}
 div[data-testid="stSidebarUserContent"]{padding-top:.4rem}

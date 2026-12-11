@@ -688,6 +688,7 @@ with st.sidebar:
     up = server_ok()
     n_papers = len(papers)
     n_figs = sum(len(v) for v in figs.values())
+    ui_settings.open_button()
     sec("AI model")
     if not up:
         st.error("The AI engine isn't running. Search still works; answers need the engine.", icon="🔴")
@@ -757,8 +758,7 @@ with st.sidebar:
         st.success("Closed. The AI engine has stopped - you can close this tab.")
         shutdown()
         st.stop()
-    st.caption(f"Also stops by itself {config.AUTO_QUIT_MINUTES:g} min after you close this tab. Theme, updates and "
-               "storage: ⚙️ Settings.")
+    st.caption(f"Also stops by itself {config.AUTO_QUIT_MINUTES:g} min after you close this tab.")
 
 
 def allowed_ids():

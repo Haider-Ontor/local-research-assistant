@@ -131,3 +131,26 @@ def settings_tab():
     research()
     st.divider()
     storage()
+
+
+def open_button():
+    """A '⚙️ Settings' button for the sidebar. It clicks the Settings tab in the page itself, so nothing reruns
+    (an answer being written carries on), and scrolls to the top so the tab is in view."""
+    st.html("""
+<button class="ra-navbtn" id="ra-open-settings" type="button">⚙️ Settings</button>
+<script>
+(() => {
+  const b = document.getElementById("ra-open-settings");
+  if (!b || b.dataset.ready) return;
+  b.dataset.ready = "1";
+  b.addEventListener("click", () => {
+    const tab = [...document.querySelectorAll('[data-testid="stTab"]')]
+      .find(t => t.innerText.includes("Settings"));
+    if (!tab) return;
+    tab.click();
+    tab.scrollIntoView({block: "nearest", inline: "nearest"});
+    const main = document.querySelector('[data-testid="stMain"]');
+    if (main) main.scrollTo({top: 0, behavior: "smooth"});
+  });
+})();
+</script>""", unsafe_allow_javascript=True)
