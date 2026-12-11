@@ -2,7 +2,7 @@
 import html, json, os, re, sqlite3, threading, time
 import pandas as pd
 import streamlit as st
-import config, citations, downloads, figures, firstrun, indexer, models, rag, services, ui_setup
+import config, citations, downloads, figures, firstrun, indexer, models, rag, services, themes, ui_settings, ui_setup
 try:                       # optional private add-on (not in the open-source app): shown when REWRITE_TAB = True
     import ui_writing
 except ImportError:
@@ -10,19 +10,7 @@ except ImportError:
 from rag import page_label, printed_page, short_authors
 
 st.set_page_config(page_title="Research Assistant", page_icon="📚", layout="wide")
-st.markdown("""<style>
-mark{background:#ffe08a;color:inherit;padding:0 2px;border-radius:3px}
-.snip{font-size:0.92rem;line-height:1.45;margin:0 0 .35rem 0;opacity:.92}
-.pg{font-size:.8rem;font-weight:600;opacity:.7;margin-right:.4rem}
-.bgtag{font-size:.68rem;font-weight:600;letter-spacing:.02em;padding:1px 6px;border-radius:8px;margin-left:3px;
-       background:rgba(128,128,128,.18);color:inherit;opacity:.75;white-space:nowrap;vertical-align:1px}
-div[data-testid="stCodeBlock"] pre{white-space:pre-wrap}
-.unv{text-decoration:underline wavy #e07b00;text-underline-offset:3px;text-decoration-thickness:1.5px;cursor:help}
-.unv2{text-decoration:underline dotted #2f6fdf;text-underline-offset:3px;text-decoration-thickness:2px;cursor:help}
-.eye{text-decoration:underline dotted #8a8a8a;text-underline-offset:3px;text-decoration-thickness:2px;cursor:help}
-.figcap{font-size:.82rem;line-height:1.35;opacity:.85;margin:.2rem 0 .4rem 0}
-div[data-testid="stImage"] img{background:#fff}
-</style>""", unsafe_allow_html=True)
+themes.apply()                    # the chosen theme (⚙️ Settings) and the app's own styles
 UNV_TIP = "Not found as written in the cited source - check it on the page (it may be a unit conversion or a slip)"
 WRONG_SRC_TIP = "Not in the source this sentence cites, but it is in source {} - the citation number is probably off"
 
@@ -90,9 +78,21 @@ def page_png(path, page, passages):
     return rag.page_images(path, page, list(passages))
 
 
-def render_answer(text, unverified=(), fig=False):
+def _link_citations(text, key, n_sources):
+    """[2] or [1, 3] -> links that jump to those sources under the answer (only outside HTML tags)."""
+    def link(mo):
+        inner = re.sub(r"\d+", lambda d: (f"<a class='ra-cite' href='#src-{key}-{d.group(0)}'>{d.group(0)}</a>"
+                                          if 1 <= int(d.group(0)) <= n_sources else d.group(0)), mo.group(1))
+        return f"[{inner}]"
+    parts = re.split(r"(</?[a-zA-Z][^>]*>)", text)
+    return "".join(pt if pt.startswith("<") else re.sub(r"\[(\d{1,2}(?:\s*[,;–-]\s*\d{1,2})*)\](?!\()", link, pt)
+                   for pt in parts)
+
+
+def render_answer(text, unverified=(), fig=False, cite_key=None, n_sources=0):
     """Model text -> markdown. Numbers that weren't found in the cited source are underlined in orange.
-    fig=True (figure explanations): grey dotted = read off the image by eye, orange = not written in the paper."""
+    fig=True (figure explanations): grey dotted = read off the image by eye, orange = not written in the paper.
+    cite_key: citation numbers become links to the sources listed under that answer."""
     text = text or ""
     maths = [m.span() for m in rag._MATH.finditer(text)]
     edits = {}                                   # position -> (end, replacement); applied from the end
@@ -112,7 +112,8 @@ def render_answer(text, unverified=(), fig=False):
         b, rep = edits[a]
         text = text[:a] + rep + text[b:]
     text = re.sub(r"\[\s*reference facts?\s*\]", "<span class='bgtag'>reference sheet</span>", text, flags=re.I)
-    return re.sub(r"\s*\[\s*bg\s*\]\.?", " <span class='bgtag'>background</span>", text, flags=re.I)
+    text = re.sub(r"\s*\[\s*bg\s*\]\.?", " <span class='bgtag'>background</span>", text, flags=re.I)
+    return _link_citations(text, cite_key, n_sources) if cite_key is not None and n_sources else text
 
 
 def fig_note(bad, checked, n_eye):
@@ -586,15 +587,24 @@ def render_sources(m, key):
     if not sources:
         return
     order = [s for s in sources if s["n"] in cited] + [s for s in sources if s["n"] not in cited]
-    label = f"📑 Sources · {len(cited)} cited" if cited else "📑 Passages the answer was based on"
+    rest = len(sources) - len(cited)
+    label = (f"📑 Evidence from your papers · {len(cited)} cited" + (f", {rest} more read" if rest else "")
+             if cited else "📑 Passages the answer was based on")
     with st.expander(label, expanded=bool(cited)):
+        if cited:
+            st.caption("Click a number in the answer to jump to its source. **Cited** passages back up the answer; "
+                       "the others were read but not used.")
         for s in order:
             p = papers.get(s["paper_id"])
             if not p:
                 continue
+            st.markdown(f"<div class='ra-anchor' id='src-{key}-{s['n']}'></div>", unsafe_allow_html=True)
             c1, c2, c3, c4 = st.columns([7, 1.3, 1.3, 1.3], vertical_alignment="center")
-            mark = "**" if s["n"] in cited else ""
-            c1.markdown(f"{mark}[{s['n']}]{mark} {md(p.get('title', ''))}  \n"
+            is_cited = s["n"] in cited
+            tag = "<span class='ra-tag cited'>Cited</span>" if is_cited else ("<span class='ra-tag read'>Read, not cited</span>"
+                                                                             if cited else "")
+            mark = "**" if is_cited else ""
+            c1.markdown(f"{tag}{mark}[{s['n']}]{mark} {md(p.get('title', ''))}  \n"
                         f"<span class='pg'>{page_label(p, s['page'])}</span>{html.escape(paper_line(p))}",
                         unsafe_allow_html=True)
             c2.button("📖 Open", key=f"o_{key}_{s['n']}", on_click=cb_open, args=(p, s["page"]),
@@ -670,18 +680,18 @@ def models_changed():
 
 
 # ---------------------------------------------------------------- sidebar
+def sec(label):
+    st.markdown(f"<div class='ra-sec'>{label}</div>", unsafe_allow_html=True)
+
+
 with st.sidebar:
-    st.title("📚 Research Assistant")
     up = server_ok()
     n_papers = len(papers)
     n_figs = sum(len(v) for v in figs.values())
-    st.caption(f"{n_papers} papers · {len(idx):,} passages · "
-               f"{n_figs:,} tables & figures")
-    if up:
-        st.success(f"Local AI ready · {models.short({'path': str(config.CHAT_MODEL_FILE)})}", icon="🟢")
-    else:
+    sec("AI model")
+    if not up:
         st.error("The AI engine isn't running. Search still works; answers need the engine.", icon="🔴")
-        if st.button("Start the AI engine"):
+        if st.button("Start the AI engine", type="primary", width="stretch"):
             with st.spinner("Loading the AI models (about 10 s)…"):
                 try:
                     services.ensure_llm(log=lambda *_: None)
@@ -697,9 +707,19 @@ with st.sidebar:
             st.write(gp + " Answers take about a minute instead of a few seconds. The app uses the graphics "
                      "chip again by itself once Windows sees it working.")
 
+    sec("Answers")
+    answer_style = st.radio(
+        "Answer style", list(ANSWER_STYLES), key="answer_style",
+        help="**Explain**: the answer from your papers, then what it means in plain language, how the authors got it, "
+             "and why it matters for your work. General knowledge is tagged *background*.  \n"
+             "**Careful**: a short answer; the model thinks first, so numbers stay with the right paper and method.  \n"
+             "**Quick**: fastest, for simple look-ups. It can slip on details - check the cited passage.")
+    explain, think = ANSWER_STYLES[answer_style]["explain"], ANSWER_STYLES[answer_style]["think"]
+    k = st.slider("Passages per answer", 3, 10, config.DEFAULT_EXCERPTS,
+                  help="Each passage is given with the text around it. More passages = broader answers, a bit slower.")
     st.selectbox("Citation style", citations.STYLES, key="style")
-    st.divider()
-    st.subheader("Search in")
+
+    sec("Search in")
     focus = st.multiselect("Specific papers", options=sorted(papers, key=lambda i: papers[i].get("title", "").lower()),
                            format_func=lambda i: (papers[i].get("title") or "?")[:70], key="focus_papers",
                            placeholder="All papers")
@@ -710,17 +730,8 @@ with st.sidebar:
     yr = st.slider("Years", years[0], years[-1], (years[0], years[-1])) if len(years) > 1 else None
     include_refs = st.checkbox("Also search reference lists", value=False,
                                help="Normally the bibliography pages at the end of each paper are skipped.")
-    st.divider()
-    answer_style = st.radio(
-        "Answer style", list(ANSWER_STYLES), key="answer_style",
-        help="**Explain**: the answer from your papers, then what it means in plain language, how the authors got it, "
-             "and why it matters for your work. General knowledge is tagged *background*.  \n"
-             "**Careful**: a short answer; the model thinks first, so numbers stay with the right paper and method.  \n"
-             "**Quick**: fastest, for simple look-ups. It can slip on details - check the cited passage.")
-    explain, think = ANSWER_STYLES[answer_style]["explain"], ANSWER_STYLES[answer_style]["think"]
-    k = st.slider("Passages per answer", 3, 10, config.DEFAULT_EXCERPTS,
-                  help="Each passage is given with the text around it. More passages = broader answers, a bit slower.")
-    st.divider()
+
+    sec("Library")
     if st.button("🔄 Check for new papers", width="stretch"):
         with st.status("Updating the index…", expanded=True) as status:
             box, bar, lines = st.empty(), st.progress(0.0), []
@@ -740,13 +751,14 @@ with st.sidebar:
         os.startfile(config.PAPERS_DIR)
     st.button("🧹 Clear chat", width="stretch", on_click=cb_clear_chat)
     st.divider()
-    ui_setup.update_panel()
+    ui_setup.update_notice()
     if st.button("⏻ Quit Research Assistant", width="stretch",
                  help="Stops the app and the AI engine, freeing the GPU. Nothing keeps running in the background."):
         st.success("Closed. The AI engine has stopped - you can close this tab.")
         shutdown()
         st.stop()
-    st.caption(f"Also stops by itself {config.AUTO_QUIT_MINUTES} min after you close this tab.")
+    st.caption(f"Also stops by itself {config.AUTO_QUIT_MINUTES:g} min after you close this tab. Theme, updates and "
+               "storage: ⚙️ Settings.")
 
 
 def allowed_ids():
@@ -771,10 +783,33 @@ if not papers:
     st.info("Your library is still being indexed, or no PDFs were found yet. Click **🔄 Check for new papers** "
             f"in the sidebar once indexing has finished. New PDFs go in: `{config.PAPERS_DIR}`")
 
+def top_bar():
+    """What this is, and that it stays on this computer."""
+    model = html.escape(models.short({"path": str(config.CHAT_MODEL_FILE)}))
+    try:
+        g = models.gpu()
+    except Exception:
+        g = None
+    where = html.escape(g["name"]) if g else "the processor"
+    status = (f"<span class='ra-pill ok'><span class='ra-dot'></span>Local AI ready · {model}</span>" if up else
+              "<span class='ra-pill'><span class='ra-dot off'></span>AI engine stopped - start it in the sidebar</span>")
+    st.markdown(f"<div class='ra-top'><div><h1>📚 Research Assistant</h1><div class='sub'>Your private research "
+                f"library · {n_papers} papers · {len(idx):,} passages · {n_figs:,} tables &amp; figures</div></div>"
+                f"<div class='ra-pills'>{status}<span class='ra-pill'>🔒 Runs on this computer · {where}</span></div>"
+                "</div>", unsafe_allow_html=True)
+
+
+top_bar()
 _rewrite = ui_writing is not None and getattr(config, "REWRITE_TAB", False)
 _tabs = st.tabs(["💬 Ask", "🔎 Find", "📚 Library", f"🧾 Bibliography ({len(ss.bib)})"]
-                + (["✍️ Rewrite"] if _rewrite else []) + ["🧠 Models"])
-tab_ask, tab_find, tab_lib, tab_bib, tab_models = *_tabs[:4], _tabs[-1]
+                + (["✍️ Rewrite"] if _rewrite else []) + ["🧠 Models", "⚙️ Settings"])
+tab_ask, tab_find, tab_lib, tab_bib, tab_models, tab_settings = *_tabs[:4], _tabs[-2], _tabs[-1]
+
+with tab_settings:
+    try:
+        ui_settings.settings_tab()
+    except Exception as e:          # never let this tab break the rest of the app
+        st.error(f"This tab ran into a problem: {e}")
 
 if _rewrite:
     with _tabs[4]:
@@ -790,21 +825,35 @@ with tab_models:
         st.error(f"This tab ran into a problem: {e}")
 
 # ---------------------------------------------------------------- Ask
+EXAMPLES = ["What methods do these papers use, and how do their results compare?",
+            "Which papers report measured values, and under what conditions?",
+            "Summarise the limitations these studies mention.",
+            "Where do these papers disagree, and why?"]
+
+
+def cb_example(text):
+    ss.pending_q = text
+
+
 with tab_ask:
     chat_area = st.container()
-    q = st.chat_input("Ask your papers…")
+    q = st.chat_input("Ask your papers…") or ss.pop("pending_q", None)
 with tab_ask, chat_area:
-    if not ss.messages:
+    if not ss.messages and not q:
         st.markdown("#### Ask anything about your papers")
-        st.caption("Facts come from your PDFs, each tied to a paper and page. In Explain mode the model also explains "
-                   "terms, physics and why it matters - those sentences carry no citation number. "
-                   "Examples: *Which deep-learning models did my papers use for load forecasting, and how accurate were they?* · "
-                   "*What sample sizes and methods did these studies use?* · "
-                   "*Explain the main equation in this paper.* · "
-                   "*Where do these papers disagree, and why?*" + scope_note)
+        st.markdown("<div class='ra-hint'>Answers come from your PDFs, and every fact points to its paper and page - "
+                    "click a citation number to see the passage. In Explain mode the model also explains terms and why "
+                    "they matter; those sentences carry no citation number." + html.escape(scope_note) + "</div>",
+                    unsafe_allow_html=True)
+        st.write("")
+        ex = st.columns(2)
+        for i, text in enumerate(EXAMPLES):
+            ex[i % 2].button(f"💬 {text}", key=f"ex_{i}", on_click=cb_example, args=(text,), width="stretch",
+                             disabled=not papers)
     for mi, m in enumerate(ss.messages):
         with st.chat_message(m["role"]):
-            st.markdown(render_answer(m["content"], m.get("unverified", ())) if m["role"] == "assistant" else m["content"],
+            st.markdown(render_answer(m["content"], m.get("unverified", ()), cite_key=mi,
+                                      n_sources=len(m.get("sources", []))) if m["role"] == "assistant" else m["content"],
                         unsafe_allow_html=m["role"] == "assistant")
             if m["role"] == "assistant":
                 if m.get("checked"):
@@ -876,7 +925,8 @@ with tab_ask, chat_area:
                         box.markdown(render_answer(answer) + " ▌", unsafe_allow_html=True)
                     msg["unverified"], msg["checked"] = rag.check_numbers(
                         answer, rag.answer_sources_for(hits), others=[(n, h["text"]) for n, h in enumerate(hits, 1)])
-                    box.markdown(render_answer(answer, msg["unverified"]), unsafe_allow_html=True)
+                    box.markdown(render_answer(answer, msg["unverified"], cite_key=len(ss.messages),
+                                               n_sources=len(hits)), unsafe_allow_html=True)
                 except Exception as e:
                     answer = f"The local model returned an error: {e}"
                     st.error(answer)
@@ -901,10 +951,12 @@ with tab_ask, chat_area:
 
 # ---------------------------------------------------------------- Find
 with tab_find:
-    find_mode = st.segmented_control("Look in", ["📄 Text", "🖼 Tables & figures"], default="📄 Text", key="find_mode",
-                                     label_visibility="collapsed") or "📄 Text"
+    fc_q, fc_mode = st.columns([4, 1.7], vertical_alignment="bottom")
+    with fc_mode:
+        find_mode = st.segmented_control("Look in", ["📄 Text", "🖼 Tables & figures"], default="📄 Text",
+                                         key="find_mode", label_visibility="collapsed") or "📄 Text"
     fig_mode = find_mode.startswith("🖼")
-    fq = st.text_input("Search the captions of every table and figure (instant, no AI)" if fig_mode else
+    fq = fc_q.text_input("Search the captions of every table and figure (instant, no AI)" if fig_mode else
                        "Search every page of every paper (instant, no AI)", key="find_q",
                        placeholder="e.g.  confusion matrix   ·   error vs. epoch   ·   block diagram" if fig_mode else
                        "e.g.  LSTM   ·   Monte Carlo simulation   ·   95% confidence interval")
@@ -1133,6 +1185,22 @@ with tab_bib:
     else:
         st.caption(f"{len(items)} references · {ss.style}" + (" · numbered in the order added; use ⬆ to reorder"
                                                               if citations.numbered(ss.style) else " · sorted alphabetically"))
+        st.markdown("#### Export files")
+        txt_style = ss.style if ss.style in ("IEEE", "Harvard", "APA 7") else "IEEE"
+        tex_style = ss.style if citations.is_latex(ss.style) else list(citations.LATEX)[0]
+        bib_export = (citations.bib_file(items, ss.style) if citations.is_latex(ss.style)
+                      else citations.reference_list(items, "BibTeX"))
+        e1, e2, e3, e4 = st.columns(4)
+        e1.download_button(f"⬇ {txt_style} list (.txt)", citations.reference_list(items, txt_style),
+                           file_name=f"references_{txt_style.replace(' ', '')}.txt", width="stretch",
+                           help="Formatted references, ready to paste into Word")
+        e2.download_button("⬇ BibTeX (.bib)", bib_export, file_name="references.bib", width="stretch",
+                           help="For LaTeX with BibTeX, Zotero, Mendeley and most reference managers")
+        e3.download_button("⬇ LaTeX (.tex)", citations.thebibliography(items, tex_style), file_name="references.tex",
+                           width="stretch", help=f"A thebibliography block ({tex_style.split('· ')[-1]}) - "
+                                                 "\\input{references} it, no BibTeX needed")
+        e4.button("➕ Add papers cited in last answer", on_click=cb_add_cited, width="stretch")
+        st.markdown("#### Formatted references")
         if citations.is_latex(ss.style):
             fl = citations.LATEX[ss.style]
             bst = citations.BST[fl]
@@ -1146,12 +1214,9 @@ with tab_bib:
             with t_bib:
                 bib_text = citations.bib_file(items, ss.style)
                 st.code(bib_text, language="latex")
-                st.download_button("⬇ references.bib", bib_text, file_name="references.bib", width="stretch")
             with t_items:
                 tb = citations.thebibliography(items, ss.style)
                 st.code(tb, language="latex", wrap_lines=True)
-                st.download_button("⬇ references.tex (\\input{references})", tb, file_name="references.tex",
-                                   width="stretch")
             with t_use:
                 st.caption("With references.bib (recommended)")
                 st.code(citations.usage(ss.style), language="latex")
@@ -1160,15 +1225,9 @@ with tab_bib:
                 st.caption("Titles keep their capitalisation from Zotero (they are protected with braces, so the "
                            "template can't lower-case acronyms like RF, LSTM or pH). Accents and Greek letters are "
                            "written as LaTeX commands, so pdfLaTeX, XeLaTeX and Overleaf all accept them.")
-            st.button("➕ Add papers cited in last answer", on_click=cb_add_cited)
         else:
-            ref_text = citations.reference_list(items, ss.style)
-            st.code(ref_text, language=None, wrap_lines=True)
-            d1, d2, d3 = st.columns(3)
-            d1.download_button("⬇ Reference list (.txt)", ref_text, file_name=f"references_{ss.style.replace(' ', '')}.txt", width="stretch")
-            d2.download_button("⬇ BibTeX (.bib)", citations.reference_list(items, "BibTeX"), file_name="references.bib", width="stretch")
-            d3.button("➕ Add papers cited in last answer", on_click=cb_add_cited, width="stretch")
-        st.divider()
+            st.code(citations.reference_list(items, ss.style), language=None, wrap_lines=True)
+        st.markdown("#### Order and remove")
         for i, p in enumerate(items, 1):
             a, b, c = st.columns([10, 1, 1], vertical_alignment="center")
             a.markdown(f"**{i}.** {md(p.get('title', ''))} — {md(paper_line(p))}")
