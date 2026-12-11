@@ -74,6 +74,15 @@ def model_options():
     return True
 
 
+def theme_args():
+    """The chosen theme (⚙️ Settings), so the app opens in it straight away."""
+    try:
+        import themes
+        return themes.cli_args()
+    except Exception:
+        return []
+
+
 def main():
     print("=== Research Assistant ===\n")
     if not model_options():
@@ -100,7 +109,7 @@ def main():
     proc = subprocess.Popen([sys.executable, "-m", "streamlit", "run", str(config.APP_DIR / "app.py"),
                              "--server.port", str(config.APP_PORT), "--server.address", "127.0.0.1",
                              "--server.headless", "true",
-                             "--browser.gatherUsageStats", "false"], cwd=str(config.APP_DIR))
+                             "--browser.gatherUsageStats", "false", *theme_args()], cwd=str(config.APP_DIR))
     services.adopt(proc)
     for _ in range(60):
         if port_open(config.APP_PORT):
