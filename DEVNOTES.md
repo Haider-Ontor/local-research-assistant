@@ -9,6 +9,9 @@ State of the project, so work can continue in a new session without the chat his
 
 ## Testing
 - UI: `streamlit.testing.v1.AppTest.from_file("app.py")`.
+- Screenshots: Playwright with Edge (`channel="msedge"`) against the running app at 127.0.0.1:8510.
+- The app must be started from the desktop shortcut (or `explorer.exe "<shortcut>.lnk"`) to use the GPU; started
+  from the Claude desktop shell it runs on the processor (the sandbox hides CUDA).
 
 ## Library coverage + paper files (2026-11-18)
 - `paper_files.py`: one Markdown file per paper in `data/papers_md/` + `INDEX.md`; called at the end of
@@ -24,7 +27,7 @@ State of the project, so work can continue in a new session without the chat his
   (`.github/workflows/release.yml`) builds `ResearchAssistant-Setup.exe` with Inno Setup
   (`installer/ResearchAssistant.iss`, per-user install in %LOCALAPPDATA%\ResearchAssistant, no admin) and
   `ResearchAssistant.zip` (git archive), creating the release from `installer/RELEASE_NOTES.md` if needed.
-- `updater.py` + `ui_setup.update_panel()` (sidebar): checks the latest GitHub release (cached 6 h), installs the zip
+- `updater.py` + `ui_setup.update_panel()` (sidebar; split in v1.5.0, see below): checks the latest GitHub release (cached 6 h), installs the zip
   over the app (sha256-checked; never touches data, engine, models, .venv, tools/uv, tools/python, local_settings.py),
   or runs `git pull --ff-only` in a git checkout. New requirements install on the next start (install.ps1 hash check).
 
@@ -71,3 +74,36 @@ State of the project, so work can continue in a new session without the chat his
   so CUDA was visible; GLM-4.6V-Flash, Quick answer 18 s real time, shown at 2.5x). Topics kept to the load-forecasting
   papers. README shows docs/demo.webp (1080p, 30 fps animated WebP, plays inline on GitHub) linking to docs/demo.mp4.
   The Ask tab's example questions and the Find placeholders were made field-neutral at the same time.
+
+## UI redesign, themes and Settings (v1.5.0, 2026-12-11)
+Roadmap phase 2 (UI/UX). Implemented:
+- `prefs.py`: settings the app saves itself, in `data/settings.json` (atomic write; bad file -> defaults). Only
+  `theme` so far. `data/` is kept by the updater.
+- `themes.py`: `THEMES` = classic (Streamlit default + blue, follows OS light/dark), swiss, lab, industrial. Each
+  has Streamlit `theme.*` options, CSS variables and extra CSS; `BASE_CSS` (placeholder `@@VARS@@`, not % formatting -
+  the CSS contains `50%`) holds all app CSS (was inline in app.py). `themes.apply()` runs right after
+  set_page_config: `sync()` sets the options with `streamlit.config.set_option(..., "themes.py")` and reruns once if
+  they changed (Streamlit re-sends the theme every run, so this switches live with no restart; the options are
+  process-wide, fine for a single-user local app). `start.py` passes `themes.cli_args()` so the first page already
+  has the saved theme. Fonts are Windows system fonts only (offline). Streamlit 1.66 tab DOM: `div[data-testid=stTab]`,
+  not `button[role=tab]`.
+- `ui_settings.py`: ⚙️ Settings tab - Appearance (theme cards), Application updates (`ui_setup.updates_section`),
+  Search (explains current retrieval; re-ranking etc. are marked as planned), Research context (read-only; edited in
+  local_settings.py), Privacy and storage (what uses the internet; folder sizes with Open buttons).
+- `ui_setup.py`: `update_panel` split into `updates_section()` (Settings) and `update_notice()` (sidebar, only when an
+  update exists); `hardware_summary()` tiles on the Models tab; first-run page has step chips and a privacy note.
+- `app.py`: top bar (title, library counts, status pills for the AI engine and the device); sidebar grouped into AI
+  model / Answers / Search in / Library; Ask has example questions in the empty state, `[n]` citations become links
+  (`_link_citations`, only outside HTML tags, only numbers <= number of sources) that jump to `#src-<msg>-<n>`
+  anchors; sources are labelled Cited / Read, not cited; Find puts the search box first; Bibliography separates
+  Export files (.txt / .bib / .tex) from the formatted list; tabs gained ⚙️ Settings (always last).
+- README shortened; the detail moved to `docs/GUIDE.md`.
+Validation:
+- AppTest: all four themes run without exceptions and set the expected options; Settings tab present; choosing a
+  theme saves it; example buttons, export buttons and sidebar sections present.
+- Screenshots (Playwright, 1440x900) of every tab in every theme; first-run page rendered on its own (port 8511).
+- Real answer on the RTX 5060 (Swiss theme): 46 citation links, sources labelled, clicking a citation scrolls its
+  source to the top of the window.
+- Not tested: OS dark mode with Classic, other window sizes, the update install itself after the split (same code
+  path as before), first-run download flow end to end.
+- Known: the demo video shows the UI before this redesign.
