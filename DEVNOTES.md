@@ -106,4 +106,10 @@ Validation:
   source to the top of the window.
 - Not tested: OS dark mode with Classic, other window sizes, the update install itself after the split (same code
   path as before), first-run download flow end to end.
-- Known: the demo video shows the UI before this redesign.
+- Demo video re-filmed in the new UI (2026-12-11): RTX 5060, GLM-4.6V-Flash (the model choice was pointed at GLM in
+  data/model_choice.json for filming and restored afterwards), Modern Computational Lab theme, Quick answer (~12-16 s
+  real time, shown at 3x), plus a citation click that jumps to its source and a Tables & figures search. 29.5 s.
+  Filmed with Playwright/Edge at 1920x1080 (frames + times.json), composed with the same scripts as before
+  (story cards as HTML, ffmpeg). docs/demo.webp is the 1080p 30 fps animated WebP (q 72).
+- Fixed while filming: the Ask empty state is now one container, so the first question replaces it at once; before,
+  the example buttons stayed on screen, faded, below the answer until it finished.

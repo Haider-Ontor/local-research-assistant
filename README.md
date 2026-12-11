@@ -10,7 +10,7 @@ entirely on your computer.**
 <p align="center">
   <a href="docs/demo.mp4"><img src="docs/demo.webp" width="100%"
      alt="30-second demo: asking a question about your own papers and getting an answer that cites each paper, on your own computer"></a>
-  <br><sub>30-second demo, filmed on an NVIDIA RTX 5060 laptop GPU (the answer is sped up 2&times;) ·
+  <br><sub>30-second demo, filmed on an NVIDIA RTX 5060 laptop GPU (the answer is sped up 3&times;) ·
   <a href="docs/demo.mp4">MP4 version</a></sub>
 </p>
 
