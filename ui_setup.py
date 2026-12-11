@@ -47,10 +47,12 @@ def hardware_box(hw):
     st.caption(f"AI engine for this computer: llama.cpp **{hw['engine']}** build - {hw['engine_why']}.")
 
 
-def engine_box(hw, key="eng"):
+def engine_box(hw, key="eng", show_status=True):
     info = downloads.engine_info()
     tag = catalog.load()["engine"]["tag"]
-    if info:
+    if not show_status:
+        pass
+    elif info:
         st.markdown(f"**AI engine:** llama.cpp {info['tag'] if info['tag'] != 'own' else '(installed by hand)'} · "
                     f"{info['build']} build")
     else:
@@ -390,45 +392,90 @@ def _latest_release():
         return None
 
 
-def update_panel():
-    """Sidebar: this version, and a button that installs a newer release from GitHub."""
+def _install(rel):
+    with st.spinner("Updating…"):
+        try:
+            ss["upd_done"] = updater.install(rel)
+            _latest_release.clear()
+            st.rerun()
+        except Exception as e:
+            st.error(f"The update didn't work: {e}")
+
+
+def _notes(rel):
+    notes = rel["notes"].split("## New in")[-1] if "## New in" in rel["notes"] else rel["notes"]
+    return ("New in" + notes if "## New in" in rel["notes"] else notes)[:700]
+
+
+def updates_section():
+    """⚙️ Settings: the installed version, checking for a newer release, installing it."""
     rel = _latest_release()
     new = updater.available(rel)
-    label = f"⬆️ Update available: {rel['version']}" if new else f"Version {updater.current()}"
-    with st.expander(label, expanded=new):
-        done = ss.pop("upd_done", None)
-        if done:
-            st.success(done + ". Press **Quit** below, then open Research Assistant again to finish.")
-        if new:
-            notes = rel["notes"].split("## New in")[-1] if "## New in" in rel["notes"] else rel["notes"]
-            st.caption(("New in" + notes if "## New in" in rel["notes"] else notes)[:700])
-            if st.button(f"Install {rel['version']}", type="primary", key="upd_go", width="stretch",
-                         help="Replaces only the app's own files. Your papers, settings, engine and models stay."):
-                with st.spinner("Updating…"):
-                    try:
-                        ss["upd_done"] = updater.install(rel)
-                        _latest_release.clear()
-                        st.rerun()
-                    except Exception as e:
-                        st.error(f"The update didn't work: {e}")
-        else:
-            st.caption("This is the newest version." if rel else "Couldn't check for updates (offline?).")
-            if st.button("Check for updates", key="upd_check", width="stretch"):
-                _latest_release.clear()
-                st.rerun()
-        st.caption(f"[Releases and source code](https://github.com/{updater.REPO}/releases)")
+    done = ss.pop("upd_done", None)
+    if done:
+        st.success(done + ". Press **Quit** in the sidebar, then open Research Assistant again to finish.")
+    c1, c2 = st.columns([3, 1.4], vertical_alignment="center")
+    c1.markdown(f"**Installed:** version {updater.current()}" + (f" · **available:** {rel['version']}" if new else ""))
+    if c2.button("Check for updates", key="upd_check", width="stretch"):
+        _latest_release.clear()
+        st.rerun()
+    if new:
+        st.caption(_notes(rel))
+        if st.button(f"Install {rel['version']}", type="primary", key="upd_go",
+                     help="Replaces only the app's own files. Your papers, settings, engine and models stay."):
+            _install(rel)
+    else:
+        st.caption("This is the newest version." if rel else "Couldn't check for updates (offline?).")
+    st.caption("Updates replace only the app's own files - your papers index, settings, engine and models stay. "
+               f"[Releases and source code](https://github.com/{updater.REPO}/releases)")
+
+
+def update_notice():
+    """Sidebar: only when a newer release exists (the full panel is in ⚙️ Settings)."""
+    rel = _latest_release()
+    done = ss.get("upd_done")
+    if done:
+        st.success(done + ". Press **Quit**, then open Research Assistant again to finish.")
+        return
+    if not updater.available(rel):
+        return
+    with st.expander(f"⬆️ Update available: {rel['version']}", expanded=True):
+        st.caption(_notes(rel)[:300])
+        if st.button(f"Install {rel['version']}", type="primary", key="upd_go_sb", width="stretch",
+                     help="Replaces only the app's own files. Your papers, settings, engine and models stay."):
+            _install(rel)
 
 
 # ---------------------------------------------------------------- the 🧠 Models tab
+def _stat(col, label, value, note=""):
+    with col, st.container(border=True):
+        st.markdown(f"<div class='ra-stat'>{label}</div><div class='ra-val'>{value}</div>", unsafe_allow_html=True)
+        if note:
+            st.caption(note)
+
+
+def hardware_summary(hw):
+    """Four tiles: graphics, memory, processor, AI engine - all from what was actually detected."""
+    g = hw["gpu"]
+    info = downloads.engine_info()
+    c = st.columns([1.35, 0.8, 1.25, 1])
+    if g:
+        _stat(c[0], "Graphics", g["name"], (f"integrated · shares up to {g['total'] / 1024:.0f} GB" if g.get("integrated")
+                                             else f"{g['total'] / 1024:.0f} GB of its own memory"))
+    else:
+        _stat(c[0], "Graphics", "Processor only", "no graphics chip the AI can use was found")
+    _stat(c[1], "Memory", f"{hw['ram']:.0f} GB", "RAM")
+    _stat(c[2], "Processor", hw["cpu"])
+    _stat(c[3], "AI engine", f"llama.cpp · {info['build']}" if info else "not installed",
+          f"suggested: {hw['engine']}" if not info or info["build"] != hw["engine"] else "suits this computer")
+
+
 def models_tab(on_change):
     hw = hardware.detect()
-    c1, c2 = st.columns([3, 2])
-    with c1:
-        st.markdown("#### This computer")
-        hardware_box(hw)
-    with c2:
-        st.markdown("#### &nbsp;")
-        engine_box(hw)
+    st.markdown("#### This computer")
+    hardware_summary(hw)
+    st.caption(f"AI engine for this computer: llama.cpp **{hw['engine']}** build - {hw['engine_why']}.")
+    engine_box(hw, show_status=False)
     downloads_panel()
     st.markdown("#### Suggested for this computer")
     vision = st.toggle("👁 Vision: models that can look at figures and tables", value=True, key="mt_vision",
@@ -467,12 +514,26 @@ def _browse():
         ss["setup_papers"] = p
 
 
+STEPS = ["Welcome", "Your papers", "This computer", "AI model", "Download", "Ready"]
+
+
+def steps(on, done=0):
+    """The setup steps as a row of chips; `on` is the step in progress, earlier ones are done."""
+    chips = []
+    for i, name in enumerate(STEPS):
+        cls = "on" if i == on else "done" if i < on or i < done else ""
+        chips.append(f"<span class='ra-step {cls}'>{'✓ ' if cls == 'done' else ''}{name}</span>")
+    st.markdown("<div class='ra-steps'>" + "".join(chips) + "</div>", unsafe_allow_html=True)
+
+
 def first_run_page():
     st.title("📚 Welcome to Research Assistant")
-    st.markdown("Chat with your research papers, find passages, explain figures and cite them - with an AI that "
-                "runs **entirely on this computer**. Nothing you read or ask leaves it.")
+    st.markdown("Ask questions about your research papers and get answers that cite the paper and page, find "
+                "passages, tables and figures, and build reference lists - with an AI that runs **entirely on this "
+                "computer**.")
     pend = firstrun.pending()
     if pend:
+        steps(4 if downloads.active() or not firstrun.ready(pend) else 5)
         if downloads.active():
             st.info(f"Setting up with **{pend['name']}**. The downloads below carry on in the background - keep "
                     "this tab open; the app continues by itself when they're done.", icon="⬇️")
@@ -489,12 +550,15 @@ def first_run_page():
             st.rerun()
         return
 
+    steps(1, done=1)
+    with st.container(border=True):
+        st.markdown("🔒 **Private by design.** Your PDFs, the search index, your questions and the answers stay on "
+                    "this computer. The internet is used only now, to download the AI engine and a model (a few GB), "
+                    "and later for app updates and to look up paper details - after that the app works offline.")
     stt = firstrun.status()
     hw = hardware.detect()
-    st.subheader("1 · This computer")
-    hardware_box(hw)
 
-    st.subheader("2 · Your papers")
+    st.subheader("1 · Your papers")
     if stt["settings"]:
         st.markdown(f"Papers folder: `{config.PAPERS_DIR}` (from local_settings.py)")
         use_zotero, folder, context = None, None, None
@@ -510,6 +574,9 @@ def first_run_page():
                                key="setup_context", height=80,
                                placeholder="e.g. PhD on perovskite solar cells: thin-film deposition, XRD, PL "
                                            "spectroscopy, device stability.")
+
+    st.subheader("2 · This computer")
+    hardware_box(hw)
 
     st.subheader("3 · The AI model")
     vision = st.toggle("👁 Able to look at figures and tables (vision)", value=True, key="setup_vision")
@@ -537,7 +604,8 @@ def first_run_page():
     else:
         for line in models.explain(x, models.plan(x, vision)):
             st.caption(line)
-    st.caption("You can switch models or download others any time in the 🧠 Models tab.")
+    st.caption("You can switch models or download others any time in the 🧠 Models tab. Graphics cards from "
+               "NVIDIA, AMD and Intel and the graphics built into laptop processors are all used automatically.")
 
     # what has to be downloaded
     todo = []
