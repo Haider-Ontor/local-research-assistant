@@ -67,15 +67,112 @@ def updates():
 
 
 def retrieval():
+    import downloads, indexer, retrieval as rt
     st.markdown("### How your papers are searched")
     st.markdown(
         "- Every question searches **all** passages of **all** papers, by meaning and by keywords together; the best "
         "passage of each paper comes first, so answers draw on many papers.\n"
-        "- Each passage is given to the AI with the text around it, and the papers that matched but didn't fit are "
-        "listed under the answer.\n"
+        "- **Re-ranking** (optional): a small local model reads the best matches next to your question and puts the "
+        "ones that really answer it first.\n"
+        "- **Broad questions** (\"compare the approaches…\", \"what are the main ways…\") are also searched with a few "
+        "rewordings the local AI writes, so papers that use other terms are found too. They're only used to search; "
+        "answers still come from your papers alone.\n"
         "- **Passages per answer**, the **answer style** and the papers to search in are in the sidebar.")
-    st.caption("Re-ranking the matches and searching with several rephrasings of a broad question are planned for a "
-               "later version; they aren't in this one.")
+    s = rt.settings()
+
+    st.markdown("#### Re-ranking")
+    state, detail, model, gpu = rt.rerank_state()
+    where = "on the graphics chip" if gpu else "on the processor"
+    if state == "ready":
+        st.success(f"On - {model['name']}, {where}.", icon="✅")
+    elif state == "starting":
+        st.info(f"Starting {model['name']} {where}…", icon="⏳")
+    elif state == "failed":
+        st.error(f"{model['name']} didn't start, so answers use the normal search.", icon="⚠️")
+        with st.expander("Details"):
+            st.code(detail or "(no log)", language=None)
+    elif state == "no-model":
+        st.info("Not installed: download a re-ranking model below to use it. Until then the normal search is used.",
+                icon="ℹ️")
+    elif state == "off":
+        st.caption("Off: answers use the normal search.")
+    else:
+        st.caption(f"{model['name']} isn't running yet.")
+    have = rt.installed_rerankers()
+    on = st.toggle("Re-rank the passages search finds", value=bool(s["rerank"]) and bool(have), disabled=not have,
+                   key="set_rerank", help="Adds about a tenth of a second with a graphics chip. Short look-ups of a "
+                                           "word or two skip it.")
+    if have and on != s["rerank"]:
+        rt.save(rerank=on)
+        rt.autostart()
+        st.rerun()
+    if have and len(have) > 1 and on:
+        ids = ["auto"] + [r["id"] for r in have]
+        names = {"auto": "Automatic (best one that's fast here)", **{r["id"]: r["name"] for r in have}}
+        pick = st.radio("Model", ids, index=ids.index(s["rerank_model"]) if s["rerank_model"] in ids else 0,
+                        format_func=names.get, horizontal=True, key="set_rerank_model")
+        if pick != s["rerank_model"]:
+            rt.save(rerank_model=pick)
+            rt.autostart()
+            st.rerun()
+    if have and on and state in ("stopped", "failed") and st.button("Start re-ranking now", key="set_rerank_start"):
+        rt.autostart()
+        st.rerun()
+    missing = [r for r in config.RERANKERS if r not in have]
+    if missing:
+        cols = st.columns(len(missing))
+        for c, r in zip(cols, missing):
+            with c.container(border=True):
+                st.markdown(f"**{r['name']}** · {r['size'] / 2 ** 20:,.0f} MB")
+                st.caption(r["about"])
+                job = next((j for j in downloads.jobs() if j.title == r["name"] and j.active), None)
+                if job:
+                    st.progress(job.fraction(), text=f"Downloading… {job.fraction():.0%}")
+                elif st.button(f"⬇️ Download ({r['size'] / 2 ** 20:,.0f} MB)", key=f"set_dl_{r['id']}", width="stretch"):
+                    files = [{"url": r["url"], "dest": str(rt.reranker_path(r)), "size": r["size"], "sha256": r["sha256"]}]
+                    downloads.start(r["name"], files, after=lambda job: rt.autostart())
+                    st.rerun()
+
+    st.markdown("#### Broad questions")
+    mq = st.toggle("Also search broad questions with a few rewordings", value=bool(s["multi_query"]), key="set_mq",
+                   help="The answer model writes the rewordings, which adds 1-2 s to broad questions only.")
+    if mq != s["multi_query"]:
+        rt.save(multi_query=mq)
+        st.rerun()
+
+    with st.expander("Advanced"):
+        c1, c2, c3 = st.columns(3)
+        cand = c1.slider("Passages the re-ranker reads", 10, 60, s["candidates"], 5, key="set_cand",
+                         help="More finds more, but takes longer.")
+        mx = c2.slider("Rewordings at most", 1, 3, s["max_queries"], key="set_mx")
+        depth = c3.slider("Matches merged per search", 60, 400, s["depth"], 10, key="set_depth",
+                          help="How many of the best matches by meaning and by keywords are combined. More lets "
+                               "broad questions reach more papers.")
+        if (cand, mx, depth) != (s["candidates"], s["max_queries"], s["depth"]):
+            rt.save(candidates=cand, max_queries=mx, depth=depth)
+        if st.button("Reset to the defaults", key="set_search_reset"):
+            rt.save(**rt.DEFAULTS)
+            st.rerun()
+
+    st.markdown("#### Passages that run across pages")
+    try:
+        new, total, asked = indexer.page_span_status()
+    except Exception:
+        new, total, asked = 0, 0, False
+    if total and new < total:
+        st.caption(f"{new:,} of {total:,} passages were read with this version, which completes a sentence cut at "
+                   "the foot of a page and keeps a table carried over to the next page together (cited as pp. 12–13). "
+                   "The rest still work as before.")
+        if asked:
+            st.info("The papers will be re-read the next time you press **🔄 Check for new papers** in the sidebar "
+                    "(a few minutes; your notes, study guides and metadata are kept).", icon="🔄")
+        elif st.button("Re-read my papers this way", key="set_reread",
+                       help="Keeps every paper's metadata, study guide and figures; only the passages are rebuilt."):
+            indexer.request_reread()
+            st.rerun()
+    elif total:
+        st.caption("All passages were read this way: sentences cut at the foot of a page are completed and tables "
+                   "carried over stay together.")
 
 
 def research():
