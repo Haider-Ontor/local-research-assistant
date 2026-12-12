@@ -44,12 +44,17 @@ class Index:
             rec.update(id=pid, path=path, source=source, zotero_key=zkey, zotero_att_key=zatt, n_pages=n_pages,
                        first_printed_page=fpp, status=status)
             (self.hidden if dup is not None else self.papers)[pid] = rec
-        rows = con.execute("SELECT id, paper_id, page, is_ref, emb FROM chunks ORDER BY id").fetchall()
+        try:          # page_end: where a passage that runs onto the next page ends (older indexes: NULL = same page)
+            rows = con.execute("SELECT id, paper_id, page, is_ref, emb, coalesce(page_end, page) FROM chunks "
+                               "ORDER BY id").fetchall()
+        except sqlite3.OperationalError:
+            rows = [r + (r[2],) for r in con.execute("SELECT id, paper_id, page, is_ref, emb FROM chunks ORDER BY id")]
         con.close()
         if rows:
             self.ids = np.array([r[0] for r in rows], dtype=np.int64)
             self.pids = np.array([r[1] for r in rows], dtype=np.int64)
             self.pages = np.array([r[2] for r in rows], dtype=np.int32)
+            self.page_end = np.array([max(r[5] or r[2], r[2]) for r in rows], dtype=np.int32)
             self.is_ref = np.array([r[3] for r in rows], dtype=bool)
             self.E = np.vstack([np.frombuffer(r[4], dtype=np.float32) for r in rows])
 
@@ -64,8 +69,9 @@ class Index:
             m &= np.isin(self.pids, np.fromiter(allowed, dtype=np.int64))
         return m
 
-    def search(self, query, k=6, allowed=None, include_refs=False, per_paper=3, use_vectors=True):
-        """Hybrid retrieval: embedding similarity + BM25 keywords, merged by reciprocal-rank fusion."""
+    def search(self, query, k=6, allowed=None, include_refs=False, per_paper=3, use_vectors=True, depth=60):
+        """Hybrid retrieval: embedding similarity + BM25 keywords, merged by reciprocal-rank fusion.
+        depth: how many of the best matches of each kind are merged (more = more papers reachable)."""
         if not len(self.ids) or not query.strip():
             return []
         mask = self._mask(allowed, include_refs)
@@ -77,7 +83,7 @@ class Index:
                 qv = embed_query(query)
                 sims = self.E @ qv
                 sims[~mask] = -np.inf
-                top = np.argsort(-sims)[:60]
+                top = np.argsort(-sims)[:depth]
                 for rank, i in enumerate(t for t in top if np.isfinite(sims[t])):
                     scores[int(self.ids[i])] = scores.get(int(self.ids[i]), 0) + 1 / (60 + rank)
             except Exception:
@@ -87,8 +93,8 @@ class Index:
             fts = " OR ".join('"' + t.replace('"', "") + '"' for t in terms)
             con = sqlite3.connect(self.db_path)
             try:
-                rows = con.execute("SELECT rowid FROM chunks_fts WHERE chunks_fts MATCH ? ORDER BY bm25(chunks_fts, 1.0, 0.4) LIMIT 400",
-                                   (fts,)).fetchall()
+                rows = con.execute("SELECT rowid FROM chunks_fts WHERE chunks_fts MATCH ? ORDER BY bm25(chunks_fts, 1.0, 0.4) LIMIT ?",
+                                   (fts, max(400, 4 * depth))).fetchall()
             except sqlite3.OperationalError:
                 rows = []
             con.close()
@@ -98,7 +104,7 @@ class Index:
                 if i < len(self.ids) and self.ids[i] == cid and mask[i]:
                     scores[cid] = scores.get(cid, 0) + 1 / (60 + rank)
                     rank += 1
-                    if rank >= 60:
+                    if rank >= depth:
                         break
         ranked = sorted(scores, key=scores.get, reverse=True)
         out, per = [], {}
@@ -108,7 +114,8 @@ class Index:
             if per.get(pid, 0) >= per_paper:
                 continue
             per[pid] = per.get(pid, 0) + 1
-            out.append({"chunk_id": cid, "paper_id": pid, "page": int(self.pages[i]), "score": scores[cid]})
+            out.append({"chunk_id": cid, "paper_id": pid, "page": int(self.pages[i]), "score": scores[cid],
+                        "span": (int(self.pages[i]), int(self.page_end[i]))})
             if len(out) >= k:
                 break
         if out:
@@ -303,16 +310,22 @@ def expand_hits(hits, window=1, db_path=config.DB_PATH, wide=None):
     for g in groups:
         best = g["cores"][0]
         hit_ids = {c["chunk_id"] for c in g["cores"]}
-        rows = [r for r in con.execute("SELECT id, page, is_ref, text FROM chunks WHERE paper_id=? AND id BETWEEN ? AND ? "
-                                       "ORDER BY id", (g["paper_id"], g["lo"], g["hi"])).fetchall()
-                if r[0] in hit_ids or not r[2]]
+        try:
+            found = con.execute("SELECT id, page, is_ref, text, coalesce(page_end, page) FROM chunks WHERE paper_id=? "
+                                "AND id BETWEEN ? AND ? ORDER BY id", (g["paper_id"], g["lo"], g["hi"])).fetchall()
+        except sqlite3.OperationalError:
+            found = [r + (r[1],) for r in con.execute("SELECT id, page, is_ref, text FROM chunks WHERE paper_id=? AND id "
+                                                       "BETWEEN ? AND ? ORDER BY id", (g["paper_id"], g["lo"], g["hi"]))]
+        rows = [r for r in found if r[0] in hit_ids or not r[2]]
         text = ""
         for r in rows:
             text = _stitch(text, r[3]) if text else r[3]
-        pages = [r[1] for r in rows] or [best["page"]]
+        starts, ends = [r[1] for r in rows] or [best["page"]], [r[4] for r in rows] or [best["page"]]
         out.append({"chunk_id": best["chunk_id"], "paper_id": g["paper_id"], "page": best["page"], "score": best["score"],
-                    "pages": (min(pages), max(pages)), "text": text or best["text"], "core": best["text"],
-                    "cores": [(c["page"], c["text"]) for c in g["cores"]]})
+                    "pages": (min(starts), max(ends)), "span": best.get("span") or (best["page"], best["page"]),
+                    "text": text or best["text"], "core": best["text"],
+                    "cores": [(c["page"], c["text"]) for c in g["cores"]],
+                    **({"rerank": best["rerank"]} if "rerank" in best else {})})
     con.close()
     return out
 

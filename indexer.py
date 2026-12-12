@@ -28,7 +28,18 @@ def connect():
     config.DATA_DIR.mkdir(parents=True, exist_ok=True)
     con = sqlite3.connect(config.DB_PATH)
     con.executescript(SCHEMA)
+    migrate(con)
     return con
+
+
+def migrate(con):
+    """Bring an older index up to date without re-reading any paper. Added in 1.6: chunks.page_start / page_end
+    (a passage can run onto the next page). Old rows keep NULL there, which means 'only on `page`'."""
+    cols = {r[1] for r in con.execute("PRAGMA table_info(chunks)")}
+    for c in ("page_start", "page_end"):
+        if c not in cols:
+            con.execute(f"ALTER TABLE chunks ADD COLUMN {c} INTEGER")
+    con.commit()
 
 
 def client():
@@ -162,6 +173,8 @@ def md_segments(doc):
         for block in page_blocks[i]:
             if len(block) < 120 and key(block) in running:
                 continue
+            if _PAGE_NO.fullmatch(block):          # a printed page number on its own
+                continue
             first = block.split("\n")[0]
             plain = re.sub(r"^[#\s*_]+|[*_\s:]+$", "", first).strip()
             if not in_refs and late and REF_HEAD.match(plain) and (first.lstrip().startswith(("#", "*")) or plain == first.strip()):
@@ -176,10 +189,62 @@ def md_segments(doc):
     return out
 
 
+_PAGE_NO = re.compile(r"\W*(?:\d{1,4}|[ivxlcIVXLC]{1,6})\W*")
+# what sits at the foot of a page between a paragraph and its continuation: footnotes, author e-mails, licence and
+# copyright lines, received/accepted dates
+_FURNITURE = re.compile(r"(?i)corresponding author|e-?mail|\S+@\S+\.\w|©|copyright|doi\.org|https?://|"
+                        r"received\b.*\d{4}|accepted\b.*\d{4}|available online|licen[cs]e|^\W*[*†‡§¶]\s")
+
+
+def _furniture(block):
+    return len(block) < 300 and not _is_table(block) and bool(_PAGE_NO.fullmatch(block) or _FURNITURE.search(block))
+
+
+_END_OK = re.compile(r"""[.!?:;"'\u201d\u2019*_]\s*$""")      # a closing bracket isn't the end of a sentence
+
+
+def _table_cols(block):
+    first = next((l for l in block.split("\n") if l.strip().startswith("|")), "")
+    return first.strip().strip("|").count("|") + 1 if first else 0
+
+
+def continues(prev, nxt):
+    """True when block `nxt` (first on a page) carries on block `prev` (last on the page before): a paragraph
+    cut mid-sentence, or a table carried over with the same columns. Headings, captions and new sentences don't."""
+    if not prev or not nxt:
+        return False
+    if _is_table(prev) and _is_table(nxt):
+        return _table_cols(prev) == _table_cols(nxt) > 1
+    if _is_table(prev) or _is_table(nxt) or nxt.lstrip().startswith(("#", "|", "**", "- ", "* ")):
+        return False
+    if re.match(r"(?i)\s*(fig(ure)?|table|tab)\.?\s*\d", nxt):
+        return False
+    tail = prev.rstrip()
+    if tail.endswith("-") and not tail.endswith("--"):
+        return True
+    if _END_OK.search(tail):
+        return False
+    return bool(re.match(r"\s*[a-z(,;]", nxt))
+
+
+_SENT_END = re.compile(r"(?<!\bal)(?<!\bFig)(?<!\bfig)(?<!\bEq)(?<!\beq)(?<!\bvs)(?<!\bNo)(?<!\bRef)(?<!\b[A-Z])"
+                       r"(?<!\be\.g)(?<!\bi\.e)(?<!\betc)[.!?](?=\s+[\"'(\[]?[A-Z0-9]|\s*$)")
+
+
+def _first_sentence(block):
+    """(the rest of the sentence a block starts with, what follows it)."""
+    m = _SENT_END.search(block)
+    if not m or m.end() >= len(block.rstrip()):
+        return block.strip(), ""
+    return block[:m.end()].strip(), block[m.end():].strip()
+
+
 def md_chunks(segs, size=config.CHUNK_WORDS):
-    """Pack blocks into passages of about `size` words, never across pages; tables stay whole (split by rows if
-    huge). A passage that starts mid-section begins with '§ <section heading>' for context."""
-    out, cur, cur_n, key, sec = [], [], 0, None, ""
+    """Pack blocks into passages of about `size` words; tables stay whole (split by rows if huge). A passage
+    normally stays on one page; a sentence cut at the foot of a page is completed from the next page, and a table
+    carried over is kept together, so a passage is (page_start, page_end, is_ref, text). A passage that starts mid-section begins with
+    '§ <section heading>' for context."""
+    out, cur, cur_n, key, sec, start = [], [], 0, None, "", None
 
     def flush():
         nonlocal cur, cur_n
@@ -187,18 +252,43 @@ def md_chunks(segs, size=config.CHUNK_WORDS):
             text = "\n\n".join(cur)
             if sec and not text.lstrip().startswith("#"):
                 text = f"§ {sec}\n{text}"
-            out.append((key[0], key[1], text))
+            out.append((start, key[0], key[1], text))
         cur, cur_n = [], 0
 
     for pno, ref, section, block in segs:
         n = _size(block)
+        if key and pno == key[0] + 1 and ref == key[1] and cur:
+            j = len(cur) - 1                      # the paragraph's real end: skip footnotes at the foot of the page
+            while j > 0 and _furniture(cur[j]):
+                j -= 1
+            if continues(cur[j], block):
+                for extra in cur[j + 1:]:         # drop them, so the two halves meet
+                    cur_n -= _size(extra)
+                del cur[j + 1:]
+                if _is_table(cur[-1]) and _is_table(block) and cur_n + n <= size * 3:
+                    key = (pno, ref)              # a table carried over: one passage, its rows together
+                    cur.append(block)
+                    cur_n += n
+                    continue
+                # a sentence cut at the foot of the page: its end moves back to complete it (the passage now runs
+                # onto this page); the rest of the paragraph starts this page's passage as before. Whole paragraphs
+                # aren't moved: longer, mixed passages matched questions worse on the benchmark.
+                head, tail = _first_sentence(block)
+                cur[-1] = cur[-1].rstrip() + ("" if cur[-1].rstrip().endswith("-") else " ") + head
+                cur_n += _size(head)
+                key = (pno, ref)
+                flush()
+                key, sec, start = (pno, ref), section, pno
+                if tail:
+                    cur, cur_n = [tail], _size(tail)
+                continue
         if (pno, ref) != key or cur_n + n > size * 1.3:
             flush()
-            key, sec = (pno, ref), section
+            key, sec, start = (pno, ref), section, pno
         if _is_table(block) and n > size * 3:
             for part in _split_table(block, size * 2):
                 flush()
-                key, sec = (pno, ref), section
+                key, sec, start = (pno, ref), section, pno
                 cur, cur_n = [part], _size(part)
             flush()
             continue
@@ -207,33 +297,33 @@ def md_chunks(segs, size=config.CHUNK_WORDS):
             for j in range(0, len(words), size):
                 if cur:
                     flush()
-                    key, sec = (pno, ref), section
+                    key, sec, start = (pno, ref), section, pno
                 cur, cur_n = [" ".join(words[j:j + size])], min(size, len(words) - j)
             continue
         cur.append(block)
         cur_n += n
     flush()
-    return [(p, r, t) for p, r, t in out if _size(t) >= 8]
+    return [(a, b, r, t) for a, b, r, t in out if _size(t) >= 8]
 
 
 def extract_pieces(doc):
-    """[(page, is_ref, passage)] for a PDF: layout-aware Markdown, falling back to plain text blocks."""
+    """[(page_start, page_end, is_ref, passage)] for a PDF: layout-aware Markdown, falling back to plain text blocks."""
     try:
         pieces = md_chunks(md_segments(doc))
-        if sum(_size(t) for _, _, t in pieces) >= 80:
+        if sum(_size(t) for *_, t in pieces) >= 80:
             return pieces
     except Exception:
         pass
-    return [(pg, ref, c) for pg, ref, text in page_segments(doc) for c in chunk(text)]
+    return [(pg, pg, ref, c) for pg, ref, text in page_segments(doc) for c in chunk(text)]
 
 
 def store_pieces(con, cl, pid, pieces, title):
     if not pieces:
         return
-    vecs = embed(cl, [f"search_document: {title}\n{c}"[:2400] for _, _, c in pieces])
-    for (pg, ref, c), v in zip(pieces, vecs):
-        cid = con.execute("INSERT INTO chunks(paper_id, page, is_ref, text, emb) VALUES(?,?,?,?,?)",
-                          (pid, pg, int(ref), c, v.tobytes())).lastrowid
+    vecs = embed(cl, [f"search_document: {title}\n{c}"[:2400] for *_, c in pieces])
+    for (pa, pb, ref, c), v in zip(pieces, vecs):
+        cid = con.execute("INSERT INTO chunks(paper_id, page, page_start, page_end, is_ref, text, emb) "
+                          "VALUES(?,?,?,?,?,?,?)", (pid, pa, pa, pb, int(ref), c, v.tobytes())).lastrowid
         con.execute("INSERT INTO chunks_fts(rowid, text, title) VALUES(?,?,?)", (cid, c, title))
 
 
@@ -247,7 +337,7 @@ def rechunk(con, cl, pid, path, title):
     con.executemany("DELETE FROM chunks_fts WHERE rowid=?", [(i,) for i in ids])
     con.execute("DELETE FROM chunks WHERE paper_id=?", (pid,))
     store_pieces(con, cl, pid, pieces, title)
-    words = sum(len(c.split()) for _, _, c in pieces)
+    words = sum(len(c.split()) for *_, c in pieces)
     con.execute("UPDATE papers SET status=?, updated_at=? WHERE id=?", ("ok" if words >= 80 else "no-text", time.time(), pid))
     con.commit()
     return len(pieces)
@@ -360,12 +450,15 @@ def update_index(log=print, progress=None):
     con.commit()
 
     # 2b) one-time re-read of every paper when the text reader has improved (keeps ids, metadata, study guides)
-    if kv_get(con, "index_version") != str(INDEX_VERSION):
+    #     or when asked to (⚙️ Settings: join passages that run across pages, in papers indexed before 1.6)
+    asked = kv_get(con, "reread") == "1"
+    if kv_get(con, "index_version") != str(INDEX_VERSION) or asked:
         rows = [r for r in con.execute("SELECT id, path, meta FROM papers WHERE dup_of IS NULL AND status != 'encrypted'")
                 if os.path.exists(r[1])]
         skip = {os.path.normcase(os.path.abspath(r["path"])) for r, _, _ in todo}
         rows = [r for r in rows if os.path.normcase(os.path.abspath(r[1])) not in skip]
-        log(f"Re-reading {len(rows)} papers with the improved PDF reader (one time only, a few minutes)…")
+        log(f"Re-reading {len(rows)} papers" + (" so passages can run across pages" if asked else
+            " with the improved PDF reader (one time only, a few minutes)") + "…")
         for i, (pid, path, meta) in enumerate(rows, 1):
             if progress:
                 progress(i, len(rows), os.path.basename(path))
@@ -377,6 +470,7 @@ def update_index(log=print, progress=None):
                 con.rollback()
                 log(f"[{i}/{len(rows)}] FAILED {os.path.basename(path)}: {e}")
         kv_set(con, "index_version", INDEX_VERSION)
+        kv_set(con, "reread", "0")
         con.commit()
 
     # 3) index new / changed files
@@ -494,7 +588,7 @@ def index_one(con, cl, r, st, row, doi_map):
     pieces = extract_pieces(doc)
     n_pages = len(doc)
     doc.close()
-    words = sum(len(c.split()) for _, _, c in pieces)
+    words = sum(len(c.split()) for *_, c in pieces)
     status = "ok" if words >= 80 else "no-text"
     pid = insert(meta=json.dumps(meta), n_pages=n_pages, first_printed_page=printed_offset(meta, n_pages),
                  status=status, meta_checked=now)
@@ -531,3 +625,22 @@ if __name__ == "__main__":
     except Exception:
         pass
     update_index()
+
+
+def page_span_status(db_path=None):
+    """(passages read with page ranges, all passages, re-read requested) - for ⚙️ Settings."""
+    con = sqlite3.connect(str(db_path or config.DB_PATH))
+    try:
+        migrate(con)
+        new, total = con.execute("SELECT count(page_end), count(*) FROM chunks").fetchone()
+        return new, total, kv_get(con, "reread") == "1"
+    finally:
+        con.close()
+
+
+def request_reread(on=True):
+    """Ask the next index update to re-read every paper (keeps ids, metadata and study guides)."""
+    con = connect()
+    kv_set(con, "reread", "1" if on else "0")
+    con.commit()
+    con.close()
