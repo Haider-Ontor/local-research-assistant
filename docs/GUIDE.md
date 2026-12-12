@@ -120,9 +120,20 @@ think in Careful mode only.
 ## How your papers are read
 Every PDF is read once when it arrives (or changes): page by page into Markdown (columns in order, tables as tables,
 headings and page numbers kept), split into ~220-word passages, and stored with a meaning fingerprint in
-`data\index.db`. A question searches **all** passages of **all** papers (by meaning and by keywords); the best passage
-of each paper comes first, so an answer draws on up to about 10 different papers, and **📚 more papers in your library
-mention this** under the answer lists the ones that matched but didn't fit.
+`data\index.db`. A sentence cut off at the bottom of a page is completed from the next page, and a table carried
+over to the next page stays one passage; such a passage is cited with its page range (*pp. 12–13*).
+
+A question searches **all** passages of **all** papers (by meaning and by keywords); the best passage of each paper
+comes first, so an answer draws on up to about 10 different papers, and **📚 more papers in your library mention
+this** under the answer lists the ones that matched but didn't fit. Two optional steps, both local
+(**⚙️ Settings → How your papers are searched**):
+- **Re-ranking** - a small re-ranking model (download it in Settings: *BGE Reranker v2 M3*, 418 MB, or the 35 MB
+  English-only *Jina Tiny* for computers without a graphics card) reads the best matches next to your question. Each
+  paper's most relevant passage is then used and put first. It adds about half a second with a graphics card and
+  skips look-ups of a word or two. It never changes which papers an answer draws on.
+- **Broad questions** (*compare the approaches…*, *what are the main ways…*, *limitations across these studies*) are
+  also searched with up to three rewordings the answer model writes (about 1 s). They can only add papers the
+  question itself missed; they're never shown to the model as evidence.
 
 **One readable file per paper:** `data\papers_md\` holds a Markdown file for each paper (details, abstract, full
 text with `[p. 4]` page markers, tables and figures, references) and `INDEX.md` listing them all. They're kept up to
@@ -213,7 +224,9 @@ page to look at - equations are clearest on the page itself), results, limitatio
   Computational Lab* and *Industrial Architecture*. A theme changes straight away and is remembered
   (`data\settings.json`). They use fonts that come with Windows, so nothing is downloaded.
 - **Application updates** - your version, check for updates, install.
-- **How your papers are searched** - how passages are found; **Your research** - shows your research context
+- **How your papers are searched** - re-ranking on/off and its model (with downloads), rewordings for broad
+  questions on/off, advanced numbers (passages the re-ranker reads, rewordings, matches merged), and re-reading
+  papers indexed before 1.6 so their passages can run across pages. **Your research** - shows your research context
   (edit it in `local_settings.py`).
 - **Privacy and storage** - what stays on the computer, the few things that use the internet, and the size and
   location of your papers, the app's data, models and engine, each with an **Open** button.
@@ -247,12 +260,14 @@ start).
 
 ## Files
 `app.py` (interface) · `themes.py` (themes and the app's styles) · `prefs.py` (settings saved by the app, in
-`data\settings.json`) · `ui_settings.py` (⚙️ Settings tab) · `ui_setup.py` (setup page, 🧠 Models tab, updates) · `rag.py` (search, answers, guides, page images,
+`data\settings.json`) · `ui_settings.py` (⚙️ Settings tab) · `ui_setup.py` (setup page, 🧠 Models tab, updates) ·
+`retrieval.py` (the search pipeline behind Ask: rewordings, re-ranking, passage mix) · `rag.py` (search, answers, guides, page images,
 number check) · `indexer.py` (PDF processing) · `figures.py` (tables and figures) · `models.py` (finding models,
 GPU memory estimates) · `hardware.py` (graphics card, memory, engine build) · `catalog.py` + `catalog.json`
 (suggested models) · `hub.py` (Hugging Face) · `downloads.py` (background downloads, engine install) ·
 `firstrun.py` (first start) · `library.py` (Zotero, Crossref, arXiv) · `citations.py` (citation styles,
 LaTeX/BibTeX) · `services.py` (AI engine) · `start.py` (startup) · `config.py` (defaults) ·
 `local_settings.example.py` (template for your own settings) · `tools\install.ps1` (installs Python and the
-libraries) · `tools\update_catalog.py` (rebuilds catalog.json) · `data\index.db` (the index; delete it to rebuild) ·
-`data\bibliography.json` (your reference list) · `data\settings.json` (theme) · `data\engine-*.log` (engine logs).
+libraries) · `tools\update_catalog.py` (rebuilds catalog.json) · `tools\bench_retrieval.py` (search benchmark on
+your own questions) · `data\index.db` (the index; delete it to rebuild) ·
+`data\bibliography.json` (your reference list) · `data\settings.json` (theme, search settings) · `data\engine-*.log` (engine logs).

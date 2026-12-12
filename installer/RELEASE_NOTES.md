@@ -11,6 +11,21 @@
 
 Already using Research Assistant 1.2.0 or later? Press **⬆️ Update** in the sidebar (from 1.5.0 also under **⚙️ Settings → Application updates**). Older copies: run this installer.
 
+## New in 1.6.0 - better search
+- **Re-ranking** (optional, local): a small re-ranking model reads the best matches next to your question and puts
+  the passages that really answer it first. Download it in **⚙️ Settings → How your papers are searched**: BGE
+  Reranker v2 M3 (418 MB, many languages, best with a graphics card) or Jina Tiny (35 MB, English, fast on any
+  processor). About half a second per question with a graphics card.
+- **Broad questions** ("compare the approaches…", "what are the main ways…") are also searched with a few rewordings
+  written by your local AI, so papers that use other terms are found too. They only add papers; answers still come
+  from your papers alone.
+- **Deeper search** reaches more papers for library-wide questions, at no extra time.
+- **Passages that run across pages**: a sentence cut at the bottom of a page is completed from the next page, and a
+  table carried over stays one passage, cited as *pp. 12–13*. New papers get this automatically; Settings can
+  re-read the others. Your existing index keeps working without re-indexing.
+- On the developer's test set: the right page ranked first for 80% of single-fact questions (was 67%), and 100% of
+  the expected papers reached answers to broad questions (was 90%). Everything can be switched off in Settings.
+
 ## New in 1.5.0 - a redesigned interface
 - **Four themes**: Classic, Swiss Scientific Editorial, Modern Computational Lab and Industrial Architecture. Pick one
   under **⚙️ Settings → Appearance**; it changes straight away and is remembered. Windows fonts only, nothing downloaded.

@@ -113,3 +113,88 @@ Validation:
   (story cards as HTML, ffmpeg). docs/demo.webp is the 1080p 30 fps animated WebP (q 72).
 - Fixed while filming: the Ask empty state is now one container, so the first question replaces it at once; before,
   the example buttons stayed on screen, faded, below the answer until it finished.
+
+## Retrieval quality: cross-page passages, re-ranking, multi-query (v1.6.0, 2026-12-12)
+Roadmap phase 1. Flow (retrieval.retrieve, used by Ask and tools/bench_retrieval.py):
+1. Question (or follow-up + previous question). 2. [broad questions only] up to 3 rewordings from the answer model
+   (`expand_queries`: thinking off, 12 s timeout, no retries; [] on any failure). 3. Hybrid search per query
+   (`rag.Index.search`, vectors + FTS5 merged by RRF; `depth` = how many of each are merged: 150 library-wide, 60 for
+   one paper - was 60 everywhere). 4. Library-wide mix (`select`): best passage of each paper (≤10 papers) first,
+   then second passages - identical to 1.5 when everything is switched off (benchmark checks this: 11/11).
+   Rewordings can only ADD papers (≤3, `ADD_PAPERS`), inserted after the question's own papers; they're never shown
+   to the answer model. 5. [optional] re-ranking (`rerank`): each chosen paper's best passage, then round-robin its 2nd, 3rd,
+   4th passages in search order (≤ `candidates` in all, default 30, each read as one window, or as its first and last 800 characters when long, best score counts) go to llama-server
+   `/v1/rerank`; each paper's best-scoring passage is used, papers ordered by it, then 2nd passages; same number of
+   passages as without it. The SET of papers doesn't change (an earlier version let the re-ranker choose papers too:
+   broad-question recall fell from 96% to 95% while single-paper precision rose less). Skipped for questions < 4 words, < 3 hits,
+   or when the re-ranker isn't ready; any error -> unchanged order. 6. `rag.expand_hits` (passages either side).
+- Re-ranker engine: third llama-server (`services.start_reranker`, port 18433, `--reranking -c 8192 -np 4`), started
+  in the background by `retrieval.autostart()` (first page view with the engine up, after a model switch, from
+  Settings, after its download). Not part of `services.api_up()`: the app works without it. Models in
+  `config.RERANKERS` (size + sha256 checked): BGE Reranker v2 M3 Q4_K_M (418 MB, multilingual) and Jina Reranker v1
+  Tiny EN Q8_0 (35 MB). Auto choice (`choose_reranker`): BGE on the GPU when the room left after the answer model
+  (models.plan estimate, minus 350 MB, 1.5 GB on integrated) is ≥ 900 MB; else Jina on the CPU; else BGE on the CPU.
+  States shown in Settings: ready / starting / failed (log tail) / off / no-model / stopped.
+- Speed notes (RTX 5060 laptop, BGE): ~30 ms per passage at 1800 chars, ~15 ms at 900; more slots (-np 8/16) didn't
+  help (tested with Jina on the CPU: slower). Jina Tiny on the CPU is about as fast as BGE on this GPU.
+- Broad-question detector (`is_broad`): ≥ 6 words, not about one paper, no look-up words (table, figure, how many…),
+  and either the library ("these papers", "across my studies", "the literature") or a family of methods ("compare",
+  "main ways", "which … methods", "limitations of"). On the benchmark it fires on 7/11 broad questions and 0/15
+  look-ups. The first version (any "compare/across/methods" word) fired on single-fact questions and cost them.
+- Cross-page passages (indexer.md_chunks + `continues`): at a page change, if the page's last text block (skipping
+  footnote-like blocks: e-mails, "Corresponding author", ©, licence, URLs, received/accepted dates) is cut
+  mid-sentence (no closing punctuation - a closing bracket doesn't count - and the next page's first block starts
+  lower-case, or the line ended with a hyphen), the footnotes are dropped and the REST OF THAT SENTENCE
+  (`_first_sentence`, abbreviation-aware) is appended to it; that passage becomes page_start..page_end, and the rest
+  of the block starts the next page's passage as before. A table carried over (same column count) joins whole (up to
+  3x CHUNK_WORDS). Bare printed page numbers are dropped from all text. Headings, captions ("Fig. 3"), lists and new
+  sentences never join. Pieces are now (page_start, page_end, is_ref, text).
+  History: a first version moved whole paragraphs across (up to 1.6x CHUNK_WORDS). After re-reading the whole
+  library it found the split paragraphs (cross-page benchmark 0% -> 50%) but single-fact precision fell (with the
+  new search: right page first 80% -> 67%, reaches the model 87% -> 73%): longer, mixed passages match specific
+  questions worse, and re-ranking reads only the start of a passage. Reading a long passage's start AND end in the
+  re-ranker (`windows`) cost ~2x the time and didn't recover it, so it's off.
+- Schema: `chunks.page_start`, `chunks.page_end` (INTEGER, NULL = only `page`), added by `indexer.migrate()` (ALTER
+  TABLE on connect; rag reads `coalesce(page_end, page)` and falls back if the column is missing). `page` stays =
+  start page. No re-index needed: old passages keep working; new/changed papers get ranges. Settings offers
+  "Re-read my papers this way" (`indexer.request_reread` -> kv 'reread'=1 -> next update_index re-reads every paper,
+  keeping ids, metadata, guides, figures). INDEX_VERSION unchanged (2) on purpose.
+- Page ranges shown: Ask sources and Find snippets use `rag.range_label(span)` ("pp. 12–13"); excerpts given to the
+  model already used the widened range. The page viewer still shows the first page of a cross-page passage.
+- Settings (`data/settings.json` → "search"): rerank, rerank_model ("auto" | id), multi_query, max_queries (1-3),
+  candidates (10-60), depth (60-400). Defaults: on, auto, on, 3, 30, 150.
+- Benchmark: `tools/bench_retrieval.py` (public) + `data/bench/questions.json` (private: questions about the owner's
+  own library). 26 questions: 14 single-paper facts + 1 table (scored on paper AND page: hit@1, hit@3, MRR, reaches
+  the model at all) and 11 broad questions (share of expected papers that reach the model). Scored after the context
+  budget (rag.fit_hits). Needs the app running (keep a page open: it quits 10 min after its last tab).
+- Results (2026-12-12, RTX 5060 laptop, Qwen3.5-9B answer model, BGE re-ranker on the GPU; 28 questions; scores are
+  what reaches the answer model after the context budget). "Right page 1st / top 3 / reaches" = single-paper facts
+  and one table (15); "papers" = broad questions (11), share of expected papers in the answer's passages.
+
+  | index / pipeline                          | right page 1st | top 3 | reaches | papers | search time (median) |
+  |-------------------------------------------|----------------|-------|---------|--------|----------------------|
+  | existing index, 1.5 search                | 67%            | 73%   | 80%     | 90%    | 0.03 s               |
+  | existing index, deeper search only        | 67%            | 73%   | 80%     | 96%    | 0.03 s               |
+  | existing index, + rewordings              | 67%            | 73%   | 80%     | 99%    | +0.7-1.3 s, broad Qs |
+  | existing index, + re-ranking              | 80%            | 87%   | 87%     | 96%    | +0.45-0.6 s          |
+  | existing index, 1.6 (all on)              | 80%            | 87%   | 87%     | 100%   | 0.7 s                |
+  | re-read with 1.6 chunker, 1.5 search      | 60%            | 67%   | 73%     | 90%    | 0.03 s               |
+  | re-read with 1.6 chunker, 1.6 (all on)    | 80%            | 87%   | 87%     | 100%   | 0.7 s                |
+  | re-read with the 1.5 indexer, 1.5 search  | 60%            | 67%   | 73%     | 90%    | 0.03 s               |
+  | re-read with the 1.5 indexer, 1.6 search  | 80%            | 87%   | 87%     | 99%    | 0.7 s                |
+
+  Re-reading costs the 1.5 search 7 points whichever indexer does it (same 4,452 passages with the 1.5 indexer):
+  the search vectors computed today differ from the ones in the index built in November (engine build). The 1.6
+  chunker scores the same as the 1.5 one; 1.6 search gains 13-20 points on every version of the index.
+
+  Generation speed with the re-ranker loaded on the GPU: 25.1 tok/s; without: 24.8 (no slowdown). Answer-model
+  rewordings: ~0.7-1.3 s (thinking off). Re-ranking 30 passages × 900 chars ≈ 0.45-0.6 s.
+- Limits: the benchmark is small (one question = 6-7 points) and about one library; re-ranking slows search by ~0.5 s
+  on this laptop and more on a CPU-only computer (there Jina Tiny is chosen); the rewordings need the answer model
+  (skipped while it's down); the page viewer highlights only the first page of a cross-page passage; existing
+  indexes only get cross-page passages after "Re-read my papers this way" (or for new/changed papers).
+- Manual test: Settings → How your papers are searched shows "On - BGE Reranker v2 M3, on the graphics chip" once
+  downloaded; ask a broad question (e.g. "Compare the approaches used across my papers") - the caption under the
+  answer says "searched N ways · re-ranked"; a short look-up says only "re-ranked"; switch both off - the caption
+  has neither and answers are as in 1.5; stop the re-ranker (Task Manager, the llama-server on port 18433) - answers
+  still come, Settings shows it failed/stopped with "Start re-ranking now".

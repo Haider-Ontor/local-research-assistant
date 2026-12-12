@@ -18,7 +18,7 @@ entirely on your computer.**
 - **Answers with evidence** - every claim points to a paper and page; click a citation to jump to the passage, and
   open the PDF page with it highlighted. Numbers are checked against the sources.
 - **Searches your whole library** - every PDF in your papers folder and your Zotero library, by meaning and by
-  keyword, and instant search with no AI at all.
+  keyword, with optional local re-ranking and rewordings for broad questions - and instant search with no AI at all.
 - **Tables and figures** - finds every captioned table and figure, and the AI explains what it shows.
 - **References** - IEEE, Harvard, APA 7, BibTeX and LaTeX (IEEEtran, Elsevier); export a bibliography as .txt,
   .bib or .tex.
