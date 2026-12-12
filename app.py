@@ -2,7 +2,7 @@
 import html, json, os, re, sqlite3, threading, time
 import pandas as pd
 import streamlit as st
-import config, citations, downloads, figures, firstrun, indexer, models, rag, services, themes, ui_settings, ui_setup
+import config, citations, downloads, figures, firstrun, indexer, models, rag, retrieval, services, themes, ui_settings, ui_setup
 try:                       # optional private add-on (not in the open-source app): shown when REWRITE_TAB = True
     import ui_writing
 except ImportError:
@@ -579,7 +579,7 @@ def also_relevant(m):
         for pid, pg in also:
             p = papers[pid]
             st.markdown(f"- {md(short_authors(p) or '?')} ({p.get('year') or 'n.d.'}), *{md(p.get('title') or '?')}* "
-                        f"- p. {page_label(p, pg)}")
+                        f"- {page_label(p, pg)}")
 
 
 def render_sources(m, key):
@@ -605,7 +605,8 @@ def render_sources(m, key):
                                                                              if cited else "")
             mark = "**" if is_cited else ""
             c1.markdown(f"{tag}{mark}[{s['n']}]{mark} {md(p.get('title', ''))}  \n"
-                        f"<span class='pg'>{page_label(p, s['page'])}</span>{html.escape(paper_line(p))}",
+                        f"<span class='pg'>{rag.range_label(p, tuple(s.get('span') or (s['page'], s['page'])))}</span>"
+                        f"{html.escape(paper_line(p))}",
                         unsafe_allow_html=True)
             c2.button("📖 Open", key=f"o_{key}_{s['n']}", on_click=cb_open, args=(p, s["page"]),
                       help="Open the PDF at this page")
@@ -653,6 +654,10 @@ def model_picker(up):
                     try:
                         services.switch_chat(m["path"], vision, log=st.write)
                         status.update(label=f"Now using {models.short(m)}", state="complete")
+                        try:
+                            retrieval.autostart()      # room on the graphics chip may have changed
+                        except Exception:
+                            pass
                         ok = True
                     except Exception as e:
                         status.update(label="Couldn't switch", state="error")
@@ -686,6 +691,12 @@ def sec(label):
 
 with st.sidebar:
     up = server_ok()
+    if up and not ss.get("rerank_auto"):      # optional re-ranking engine (⚙️ Settings), started in the background
+        ss["rerank_auto"] = True
+        try:
+            retrieval.autostart()
+        except Exception:
+            pass
     n_papers = len(papers)
     n_figs = sum(len(v) for v in figs.values())
     ui_settings.open_button()
@@ -882,19 +893,13 @@ with tab_ask, chat_area:
                           r"they|them|their|the same|more|explain)\b", q)
         rq = f"{last_q} {q}" if last_q and follow and len(q.split()) < 8 else q
         single = allowed is not None and len(allowed) == 1
-        if single:
-            hits = idx.search(rq, k=k, allowed=allowed, include_refs=include_refs, per_paper=k, use_vectors=up)
-            also = []
-        else:      # the whole library is searched; the best passage of each paper comes first, so answers draw on
-            # many papers, then second passages from the strongest papers fill any room left
-            spread = idx.search(rq, k=40, allowed=allowed, include_refs=include_refs, per_paper=1, use_vectors=up)
-            deep = idx.search(rq, k=2 * k, allowed=allowed, include_refs=include_refs, per_paper=2, use_vectors=up)
-            first = spread[:max(k, 10)]
-            seen = {h["chunk_id"] for h in first}
-            hits = first + [h for h in deep if h["chunk_id"] not in seen]
-            also = spread[max(k, 10):]
-        if config.WIDE_CONTEXT:
-            hits = rag.expand_hits(hits, wide=None if single else 3)
+        # the whole library is searched (retrieval.py): extra queries for broad questions, optional re-ranking,
+        # then the best passage of each paper first so answers draw on many papers
+        with st.spinner("Searching your papers…"):
+            found = retrieval.retrieve(idx, q, k, papers, allowed=allowed, include_refs=include_refs,
+                                       use_vectors=up, rq=rq)
+        hits, spread, sinfo = found["hits"], found["spread"], found["info"]
+        also = [] if single else spread[max(k, 10):]
         answer_tokens = config.MAX_EXPLAIN_TOKENS if explain else config.MAX_ANSWER_TOKENS
         budget = config.CONTEXT_LENGTH - answer_tokens - (3000 if think else 0) - 300
         hits = rag.fit_hits(hits, papers, sum(min(len(h["content"]), 700) for h in hist[-4:]), budget, explain=explain)
@@ -940,7 +945,9 @@ with tab_ask, chat_area:
                 msg["reasoning"] = stats.get("reasoning", "").strip()
                 el = stats.get("elapsed", 0)
                 msg["meta"] = f"{len(hits)} passages · {el:.0f} s" + (
-                    f" · {stats['tokens'] / max(el - (stats.get('first') or 0), 0.1):.1f} tokens/s" if stats.get("tokens") else "")
+                    f" · {stats['tokens'] / max(el - (stats.get('first') or 0), 0.1):.1f} tokens/s" if stats.get("tokens") else "") + (
+                    f" · searched {len(sinfo['queries']) + 1} ways" if sinfo["queries"] else "") + (
+                    " · re-ranked" if sinfo["reranked"] else "")
             ss.messages.append(msg)
             if msg.get("checked"):
                 st.caption(check_note(msg.get("unverified", []), msg["checked"]))
@@ -990,7 +997,7 @@ with tab_find:
                 c4.button("➕ Bib", key=f"fb_{gi}", on_click=cb_add_bib, args=(p["path"],))
                 for hi, h in enumerate(hs):
                     a, b = st.columns([11, 1.3], vertical_alignment="center")
-                    a.markdown(f"<div class='snip'><span class='pg'>{page_label(p, h['page'])}</span>"
+                    a.markdown(f"<div class='snip'><span class='pg'>{rag.range_label(p, tuple(h.get('span') or (h['page'], h['page'])))}</span>"
                                f"{highlight(h['text'], fq)}</div>", unsafe_allow_html=True)
                     b.button("↗ Page", key=f"fp_{gi}_{hi}", on_click=cb_open, args=(p, h["page"]),
                              help=f"Open at {page_label(p, h['page'])} in Zotero / your PDF reader")

@@ -45,6 +45,7 @@ VISION_IMAGE_TOKENS = 1280     # most image tokens per figure (more = finer deta
 EMBED_MODEL = "nomic-embed-text-v1.5"
 CHAT_PORT = 18431
 EMBED_PORT = 18432
+RERANK_PORT = 18433            # optional re-ranking model (⚙️ Settings → How your papers are searched)
 CONTEXT_LENGTH = 16384         # tokens the model can read at once (lowered automatically for a model that needs it)
 MAX_ANSWER_TOKENS = 1200
 MAX_EXPLAIN_TOKENS = 2000      # Explain mode answers are longer
@@ -108,3 +109,17 @@ MMPROJ_FILE = MODELS_DIR / MMPROJ_NAME
 CHAT_MODEL = model_alias(CHAT_MODEL_FILE)
 CHAT_URL = f"http://127.0.0.1:{CHAT_PORT}/v1"     # 127.0.0.1, not "localhost" (Windows tries IPv6 first: +2 s per call)
 EMBED_URL = f"http://127.0.0.1:{EMBED_PORT}/v1"
+RERANK_URL = f"http://127.0.0.1:{RERANK_PORT}"
+
+# Optional re-ranking models: they re-order the passages search found, before the answer model reads them.
+# Downloaded from ⚙️ Settings into MODELS_DIR. "gpu_mb": graphics memory it needs to run there.
+RERANKERS = [
+    {"id": "bge-m3", "name": "BGE Reranker v2 M3", "file": "bge-reranker-v2-m3-Q4_K_M.gguf",
+     "url": "https://huggingface.co/gpustack/bge-reranker-v2-m3-GGUF/resolve/main/bge-reranker-v2-m3-Q4_K_M.gguf",
+     "size": 438376864, "sha256": "e186a244ed455b4ab66ec64339ce7427a6ae13f5c0b5e544de96e50f0f8b3673", "gpu_mb": 900,
+     "about": "Best quality, many languages. Fast on a graphics card; slow on the processor alone."},
+    {"id": "jina-tiny", "name": "Jina Reranker v1 Tiny (English)", "file": "jina-reranker-v1-tiny-en-Q8_0.gguf",
+     "url": "https://huggingface.co/gpustack/jina-reranker-v1-tiny-en-GGUF/resolve/main/jina-reranker-v1-tiny-en-Q8_0.gguf",
+     "size": 36676960, "sha256": "0defc1f8a1f4dd22183124a2a25a97765603e5a9e42258046c9b2c8a26d1f553", "gpu_mb": 0,
+     "about": "Very small and fast on any processor. English papers only."},
+]

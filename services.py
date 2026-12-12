@@ -176,6 +176,59 @@ def ensure_llm(log=print, timeout=240):
     raise RuntimeError("The AI engine took too long to start (see data\\engine-chat.log).")
 
 
+# ---------------------------------------------------------------- optional re-ranking model
+_RERANK = {"state": None, "error": "", "file": None, "where": None}
+
+
+def rerank_up():
+    return _up(config.RERANK_PORT)
+
+
+def rerank_status():
+    """{'state': 'ready'|'starting'|'failed'|'stopped', 'error', 'file', 'where'} of the re-ranking engine."""
+    p = _procs.get("rerank")
+    if rerank_up():
+        _RERANK["state"] = "ready"
+    elif p and p.poll() is None:
+        _RERANK["state"] = "starting"
+    elif p and p.poll() is not None and _RERANK["state"] != "stopped":
+        tail = (config.DATA_DIR / "engine-rerank.log").read_text("utf-8", "replace")[-600:] \
+            if (config.DATA_DIR / "engine-rerank.log").exists() else ""
+        _RERANK.update(state="failed", error=tail)
+    elif _RERANK["state"] is None:
+        _RERANK["state"] = "stopped"
+    return dict(_RERANK)
+
+
+def start_reranker(path, on_gpu):
+    """Start the re-ranking engine (returns at once; it's ready a few seconds later). Restarts it if another
+    model or place (GPU / processor) was asked for."""
+    path = str(path)
+    p = _procs.get("rerank")
+    same = _RERANK["file"] == path and _RERANK["where"] == ("gpu" if on_gpu else "cpu")
+    if same and ((p and p.poll() is None) or rerank_up()):
+        return
+    stop_reranker()
+    exe = str(config.ENGINE_DIR / "llama-server.exe")
+    args = [exe, "-m", path, "--alias", "reranker", "--port", str(config.RERANK_PORT), "--reranking",
+            "-c", "8192", "-np", "4", "-b", "2048", "-ub", "2048", "-t", str(max(2, (os.cpu_count() or 4) // 2)),
+            *(["-ngl", "999", *_device()] if on_gpu else ["-ngl", "0"]), "--host", "127.0.0.1", "--no-webui"]
+    _start("rerank", args)
+    _RERANK.update(state="starting", error="", file=path, where="gpu" if on_gpu else "cpu")
+
+
+def stop_reranker():
+    p = _procs.pop("rerank", None)
+    if p and p.poll() is None:
+        p.terminate()
+        try:
+            p.wait(10)
+        except Exception:
+            pass
+    if p is not None or _RERANK["state"] in ("ready", "starting"):
+        _RERANK.update(state="stopped")
+
+
 def stop_all():
     for p in _procs.values():
         if p.poll() is None:
