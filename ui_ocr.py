@@ -45,7 +45,7 @@ def paper_panel(pid, p):
     if j and j.active:
         _progress(pid)
         return
-    if j and j.state == "done":
+    if j and j.state == "done" and o.get("done"):       # (a paper read again since then shows its new state only)
         st.success(j.message, icon="✅")
     elif j and j.state == "failed":
         st.error(j.message, icon="⚠️")
