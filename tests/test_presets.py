@@ -7,7 +7,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 import figures, presets, rag  # noqa: E402
 
-V16 = json.loads((Path(__file__).parent / "data" / "prompts_v1_6.json").read_text("utf-8"))
+V16 = json.loads((Path(__file__).parent / "fixtures" / "prompts_v1_6.json").read_text("utf-8"))
 TEMPLATES = {"SYSTEM": rag.SYSTEM, "SYSTEM_EXPLAIN": rag.SYSTEM_EXPLAIN, "GUIDE_PROMPT": rag.GUIDE_PROMPT,
              "NOTES_PROMPT": rag.NOTES_PROMPT, "FIG_PROMPT": figures.FIG_PROMPT}
 CORE = ["After every factual statement, cite the excerpt number(s)", "Never work out numbers yourself",
