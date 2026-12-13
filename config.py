@@ -123,3 +123,11 @@ RERANKERS = [
      "size": 36676960, "sha256": "0defc1f8a1f4dd22183124a2a25a97765603e5a9e42258046c9b2c8a26d1f553", "gpu_mb": 0,
      "about": "Very small and fast on any processor. English papers only."},
 ]
+
+# Optional OCR for scanned PDFs (ocr.py). A page counts as scanned when it has fewer than OCR_PAGE_WORDS words but a
+# picture covers most of it; OCR is suggested when a paper has fewer than OCR_MIN_WORDS words in all, or when at
+# least OCR_SCANNED_SHARE of its pages (and at least 2) look scanned.
+OCR_MIN_WORDS = 80
+OCR_PAGE_WORDS = 25
+OCR_SCANNED_SHARE = 0.3
+OCR_DPI = 200

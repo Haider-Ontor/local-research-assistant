@@ -2,7 +2,7 @@
 import html, json, os, re, sqlite3, threading, time
 import pandas as pd
 import streamlit as st
-import config, citations, downloads, figures, firstrun, indexer, models, rag, retrieval, services, themes, ui_settings, ui_setup
+import config, citations, downloads, figures, firstrun, indexer, models, rag, retrieval, services, themes, ui_ocr, ui_settings, ui_setup
 try:                       # optional private add-on (not in the open-source app): shown when REWRITE_TAB = True
     import ui_writing
 except ImportError:
@@ -197,7 +197,17 @@ if firstrun.pending() or not firstrun.complete():
 
 @st.cache_resource
 def ensure_schema():
-    indexer.connect().close()       # adds new tables (e.g. study guides) to an existing index
+    indexer.connect().close()       # adds new tables and columns (e.g. study guides, page ranges) to an existing index
+
+    def scans():                    # papers indexed before 1.7: spot scanned PDFs once, in the background (no OCR)
+        con = indexer.connect()
+        try:
+            indexer.check_scans(con, log=lambda *_: None)
+        except Exception:
+            pass
+        finally:
+            con.close()
+    threading.Thread(target=scans, daemon=True).start()
     return True
 
 
@@ -1049,9 +1059,10 @@ with tab_lib:
                      "Venue": p.get("venue", ""), "Collections": ", ".join(p.get("collections", [])),
                      "Source": {"zotero": "Zotero", "folder": "Folder"}.get(p["source"], p["source"]),
                      "Pages": p.get("n_pages") or 0,
-                     "Status": {"ok": "", "no-text": "⚠ scanned", "encrypted": "🔒 locked"}.get(p.get("status"), p.get("status")),
+                     "Status": "🔒 locked" if p.get("status") == "encrypted" else ui_ocr.status_label(p),
                      "DOI": p.get("doi", "")})
     df = pd.DataFrame(rows, columns=["pid", "Title", "Authors", "Year", "Venue", "Collections", "Source", "Pages", "Status", "DOI"])
+    ui_ocr.library_notice(papers)
     if lf and len(df):
         needle = lf.lower()
         df = df[df.apply(lambda r: needle in " ".join(str(v) for v in r.values).lower(), axis=1)]
@@ -1076,9 +1087,7 @@ with tab_lib:
             st.warning(f"In Zotero, this PDF is attached to the item “{p.get('zotero_title', '')}”, but the PDF is "
                        "actually the paper above. Citations here use the PDF's own DOI. To tidy up Zotero, drag the PDF "
                        "out of that item and use *Retrieve Metadata for PDF*.", icon="⚠️")
-        if p.get("status") == "no-text":
-            st.warning("This PDF has no selectable text (it's an image of the pages), so it can't be searched inside. "
-                       "Its citation still works. Replacing it with the publisher's PDF fixes this.", icon="⚠️")
+        ui_ocr.paper_panel(pid, p)          # scanned PDF: "Read with OCR" (or what it did)
         b1, b2, b3, b4 = st.columns(4)
         b1.button("📖 Open PDF", key="lib_open", on_click=cb_open, args=(p, 1), width="stretch")
         if p.get("zotero_key"):

@@ -39,6 +39,9 @@ def migrate(con):
     for c in ("page_start", "page_end"):
         if c not in cols:
             con.execute(f"ALTER TABLE chunks ADD COLUMN {c} INTEGER")
+    # 1.7: papers.ocr - the scanned-page check (ocr.check) and whether recognised text is in use, as JSON
+    if "ocr" not in {r[1] for r in con.execute("PRAGMA table_info(papers)")}:
+        con.execute("ALTER TABLE papers ADD COLUMN ocr TEXT")
     con.commit()
 
 
@@ -157,7 +160,10 @@ def _split_table(block, size):
 def md_segments(doc):
     """[(page_no, is_ref, section, block)] in reading order; text after a late References heading is flagged."""
     import pymupdf4llm
-    pages = pymupdf4llm.to_markdown(doc, page_chunks=True)
+    try:      # never OCR here: it would run on its own once RapidOCR is installed - OCR is the Library's choice
+        pages = pymupdf4llm.to_markdown(doc, page_chunks=True, use_ocr=False)
+    except TypeError:
+        pages = pymupdf4llm.to_markdown(doc, page_chunks=True)
     n, out, in_refs, section = len(pages), [], False, ""
     page_blocks = [[b.strip() for b in re.split(r"\n\s*\n", md_clean(pg.get("text", ""))) if b.strip()] for pg in pages]
     # running headers/footers (journal name, author line, page numbers) repeat on most pages: drop them
@@ -306,15 +312,52 @@ def md_chunks(segs, size=config.CHUNK_WORDS):
     return [(a, b, r, t) for a, b, r, t in out if _size(t) >= 8]
 
 
-def extract_pieces(doc):
-    """[(page_start, page_end, is_ref, passage)] for a PDF: layout-aware Markdown, falling back to plain text blocks."""
+def extract_pieces(doc, ocr_pages=None):
+    """[(page_start, page_end, is_ref, passage)] for a PDF: layout-aware Markdown, falling back to plain text blocks.
+    ocr_pages: {page number: recognised text} (ocr.py) - those pages use the recognised text instead."""
+    pieces = None
     try:
         pieces = md_chunks(md_segments(doc))
-        if sum(_size(t) for *_, t in pieces) >= 80:
-            return pieces
+        if sum(_size(t) for *_, t in pieces) < 80 and not ocr_pages:
+            pieces = None
     except Exception:
-        pass
-    return [(pg, pg, ref, c) for pg, ref, text in page_segments(doc) for c in chunk(text)]
+        pieces = None
+    if pieces is None:
+        pieces = [(pg, pg, ref, c) for pg, ref, text in page_segments(doc) for c in chunk(text)]
+    if not ocr_pages:
+        return pieces
+    keep = [x for x in pieces if x[0] not in ocr_pages and x[1] not in ocr_pages]
+    return sorted(keep + ocr_pieces(ocr_pages, len(doc)), key=lambda x: (x[0], x[1]))
+
+
+def ocr_pieces(ocr_pages, n_pages):
+    """Passages from recognised page text; text after a late 'References' heading is flagged as references."""
+    out, in_refs = [], False
+    for pno in sorted(ocr_pages):
+        cur, cur_ref = [], in_refs
+        for line in (ocr_pages[pno] or "").split("\n"):
+            if not in_refs and (pno >= n_pages * 0.4 or n_pages <= 3) and REF_HEAD.match(line.strip()):
+                if cur:
+                    out += [(pno, pno, cur_ref, c) for c in chunk(norm_text(" ".join(cur)))]
+                cur, in_refs, cur_ref = [], True, True
+                continue
+            if line.strip():
+                cur.append(line.strip())
+        if cur:
+            out += [(pno, pno, cur_ref, c) for c in chunk(norm_text(" ".join(cur)))]
+    return out
+
+
+def ocr_info(doc, sha1):
+    """(recognised pages or None, the check as JSON) for a paper."""
+    import ocr
+    pages = ocr.load(sha1) if sha1 else None
+    try:
+        chk = ocr.check(doc)
+    except Exception:
+        chk = {"suggest": False}
+    chk["done"] = bool(pages)
+    return pages, json.dumps(chk)
 
 
 def store_pieces(con, cl, pid, pieces, title):
@@ -329,16 +372,19 @@ def store_pieces(con, cl, pid, pieces, title):
 
 def rechunk(con, cl, pid, path, title):
     """Re-read one paper's text with the current reader, keeping its id, metadata and study guide."""
+    row = con.execute("SELECT sha1 FROM papers WHERE id=?", (pid,)).fetchone()
     with pymupdf.open(path) as doc:
         if doc.needs_pass:
             return 0
-        pieces = extract_pieces(doc)
+        ocr_pages, chk = ocr_info(doc, row[0] if row else None)
+        pieces = extract_pieces(doc, ocr_pages)
     ids = [r[0] for r in con.execute("SELECT id FROM chunks WHERE paper_id=?", (pid,))]
     con.executemany("DELETE FROM chunks_fts WHERE rowid=?", [(i,) for i in ids])
     con.execute("DELETE FROM chunks WHERE paper_id=?", (pid,))
     store_pieces(con, cl, pid, pieces, title)
     words = sum(len(c.split()) for *_, c in pieces)
-    con.execute("UPDATE papers SET status=?, updated_at=? WHERE id=?", ("ok" if words >= 80 else "no-text", time.time(), pid))
+    con.execute("UPDATE papers SET status=?, ocr=?, updated_at=? WHERE id=?",
+                ("ok" if words >= 80 else "no-text", chk, time.time(), pid))
     con.commit()
     return len(pieces)
 
@@ -497,6 +543,12 @@ def update_index(log=print, progress=None):
             con.rollback()
             log(f"[{i}/{len(todo)}] FAILED {name}: {e}")
 
+    try:                                     # papers indexed before 1.7: spot scanned pages (no OCR yet)
+        check_scans(con, log=log)
+    except Exception as e:
+        con.rollback()
+        log(f"Couldn't check for scanned pages: {e}")
+
     # 4) tables and figures (found once per paper, a few seconds each; kept until the PDF changes)
     try:
         figures.sync(con, log=log, progress=progress)
@@ -585,18 +637,19 @@ def index_one(con, cl, r, st, row, doi_map):
         con.commit()
         doc.close()
         return "dup"
-    pieces = extract_pieces(doc)
+    ocr_pages, chk = ocr_info(doc, sha1)          # text recognised earlier for this exact file is reused
+    pieces = extract_pieces(doc, ocr_pages)
     n_pages = len(doc)
     doc.close()
     words = sum(len(c.split()) for *_, c in pieces)
     status = "ok" if words >= 80 else "no-text"
     pid = insert(meta=json.dumps(meta), n_pages=n_pages, first_printed_page=printed_offset(meta, n_pages),
-                 status=status, meta_checked=now)
+                 status=status, meta_checked=now, ocr=chk)
     store_pieces(con, cl, pid, pieces, meta.get("title", ""))
     if meta.get("doi"):
         doi_map[meta["doi"]] = pid
     con.commit()
-    note = "" if status == "ok" else "  ⚠ no selectable text (scanned PDF?)"
+    note = "" if status == "ok" else "  ⚠ no selectable text (scanned PDF? the Library can read it with OCR)"
     return f"{meta.get('title', '')[:90]}  ({n_pages} pages, {len(pieces)} passages){note}"
 
 
@@ -644,3 +697,28 @@ def request_reread(on=True):
     kv_set(con, "reread", "1" if on else "0")
     con.commit()
     con.close()
+
+
+def check_scans(con, log=print):
+    """Run the scanned-page check (ocr.check) on papers indexed before 1.7 - quick, no OCR. Returns how many."""
+    import ocr
+    rows = con.execute("SELECT id, path, sha1 FROM papers WHERE dup_of IS NULL AND status != 'encrypted' "
+                       "AND ocr IS NULL").fetchall()
+    n = 0
+    for pid, path, sha1 in rows:
+        if not os.path.exists(path):
+            continue
+        try:
+            with pymupdf.open(path) as doc:
+                chk = ocr.check(doc)
+            chk["done"] = bool(ocr.load(sha1))
+            # a paper that needs OCR bumps updated_at, so the app reloads the library and shows it
+            con.execute("UPDATE papers SET ocr=?, updated_at=CASE WHEN ? THEN ? ELSE updated_at END WHERE id=?",
+                        (json.dumps(chk), int(chk["suggest"]), time.time(), pid))
+            n += 1
+        except Exception:
+            continue
+    con.commit()
+    if n:
+        log(f"Checked {n} papers for scanned pages.")
+    return n
