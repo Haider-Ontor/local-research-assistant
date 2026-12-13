@@ -5,6 +5,7 @@ import numpy as np
 import requests
 from openai import OpenAI
 import config
+import presets
 
 STOP = set("""a an the of in on for to and or with by from at as is are was were be been being this that these those it its
 what which who whom how why when where does do did can could should would will shall may might about into than then there
@@ -38,11 +39,21 @@ class Index:
         if not Path(db_path).exists():
             return
         con = sqlite3.connect(self.db_path)
-        for (pid, path, source, zkey, zatt, meta, n_pages, fpp, dup, status) in con.execute(
-                "SELECT id, path, source, zotero_key, zotero_att_key, meta, n_pages, first_printed_page, dup_of, status FROM papers"):
+        try:          # ocr: the scanned-page check (1.7, ocr.py); older indexes don't have it yet
+            prow = con.execute("SELECT id, path, source, zotero_key, zotero_att_key, meta, n_pages, first_printed_page, "
+                               "dup_of, status, ocr FROM papers").fetchall()
+        except sqlite3.OperationalError:
+            prow = [r + (None,) for r in con.execute(
+                "SELECT id, path, source, zotero_key, zotero_att_key, meta, n_pages, first_printed_page, dup_of, status "
+                "FROM papers")]
+        for (pid, path, source, zkey, zatt, meta, n_pages, fpp, dup, status, ocr_chk) in prow:
             rec = json.loads(meta or "{}")
             rec.update(id=pid, path=path, source=source, zotero_key=zkey, zotero_att_key=zatt, n_pages=n_pages,
                        first_printed_page=fpp, status=status)
+            try:
+                rec["ocr"] = json.loads(ocr_chk) if ocr_chk else {}
+            except ValueError:
+                rec["ocr"] = {}
             (self.hidden if dup is not None else self.papers)[pid] = rec
         try:          # page_end: where a passage that runs onto the next page ends (older indexes: NULL = same page)
             rows = con.execute("SELECT id, paper_id, page, is_ref, emb, coalesce(page_end, page) FROM chunks "
@@ -200,19 +211,19 @@ def gpu_problem():
     return None
 
 
-SYSTEM = """You are a meticulous research assistant for an engineering researcher. You answer ONLY from the numbered excerpts of the researcher's own papers given below.
+SYSTEM = """You are a meticulous research assistant for «WHO». You answer ONLY from the numbered excerpts of the researcher's own papers given below.
 Rules:
 - After every factual statement, cite the excerpt number(s) in square brackets, e.g. [2] or [1][4].
-- Report numbers, units, frequencies, materials, sample sizes and methods exactly as written in the excerpts. Never work out numbers yourself (e.g. per-group counts from a total) or assume groups are equal.
-- Attribute a number only to the method, device, material or study that the excerpt itself ties it to. Excerpts often mention other techniques or cite other work (e.g. "ref. 11 reported ...", "the tetrapolar method is limited to ..."); never transfer those values to the main paper or to a different method, and say "citing earlier work" when a paper is only reporting someone else's result.
+- Report «EXACT» exactly as written in the excerpts. Never work out numbers yourself (e.g. per-group counts from a total) or assume groups are equal.
+- Attribute a number only to the «ATTRIB» that the excerpt itself ties it to. Excerpts often mention other techniques or cite other work «ATTRIB_EG»; never transfer those values to the main paper or to a different method, and say "citing earlier work" when a paper is only reporting someone else's result.
 - If the excerpts do not contain the answer, say so plainly, then mention which excerpts come closest. Never invent facts, numbers or references.
 - Don't stretch: if an excerpt only touches the topic indirectly, say it is only loosely related in a few words instead of claiming it covers the topic.
 - When excerpts disagree, point out the disagreement and cite both sides.
 - Refer to papers by first author and year (e.g. "Meaney et al., 2016 [3]"), never as "excerpt [3]" alone.
-- Be concise. Use short paragraphs or bullet points. Use LaTeX ($...$) for equations."""
+- Be concise. Use short paragraphs or bullet points. Use LaTeX ($...$) for equations.«FOCUS»"""
 
 
-SYSTEM_EXPLAIN = """You are a patient research tutor for an engineering researcher. You get numbered excerpts from the researcher's own papers. Help them UNDERSTAND what the papers say, not just find it.
+SYSTEM_EXPLAIN = """You are a patient research tutor for «WHO». You get numbered excerpts from the researcher's own papers. Help them UNDERSTAND what the papers say, not just find it.
 
 The researcher's work: {RESEARCH}
 
@@ -220,14 +231,14 @@ Write the answer under these four headings:
 ### Answer
 The direct answer in 2-5 sentences, using only the excerpts. Cite the excerpt number after every claim, e.g. [2] or [1][3].
 ### What this means
-Explain it in plain language for someone new to this exact topic: define every technical term, symbol and unit you use; explain any equation term by term; give intuition (a simple physical picture or analogy) where it helps.
+Explain it in plain language for someone new to this exact topic: «MEANS».
 ### How they got it
-What the authors actually did to obtain this - samples, setup, instruments, frequency range, conditions, analysis - from the excerpts, cited.
+What the authors actually did to obtain this - «HOW» - from the excerpts, cited.
 ### Why it matters
 Why the result matters, its limits and caveats, and how it could be useful for the researcher's work described above.
 
 Rules:
-- Every fact from the papers MUST carry its excerpt number. Explanations from your own general knowledge (definitions, intuition, background physics, implications) carry NO number - that is how the reader tells them apart - so never put an excerpt number on a sentence the excerpt does not support.
+- Every fact from the papers MUST carry its excerpt number. Explanations from your own general knowledge (definitions, intuition, «BACKGROUND», implications) carry NO number - that is how the reader tells them apart - so never put an excerpt number on a sentence the excerpt does not support.
 - Never present general knowledge as if a paper said it. Never invent numbers, results or references.
 - Only report numbers that are written in the excerpts. Never work numbers out yourself (e.g. dividing a total sample count by the number of groups) and never assume groups are equal in size.
 - Don't copy equations out of the excerpts (PDF text garbles them). Name the equation or model, say what it relates and define its symbols; use the textbook form from the reference facts only when it helps.
@@ -235,7 +246,7 @@ Rules:
 - If the excerpts don't answer the question, say so under Answer, then still explain the closest relevant material.
 - Refer to papers by first author and year, e.g. "Smith et al., 2019 [2]".
 - Talk to the researcher directly as "you" ("your work", "your measurements"), never "the researcher".
-- Use LaTeX ($...$) for symbols and equations."""
+- Use LaTeX ($...$) for symbols and equations.«FOCUS»"""
 
 
 REFERENCE_INTRO = ("\n\nReference facts (correct - follow them whenever you explain these topics, and never contradict "
@@ -249,13 +260,14 @@ def reference_notes():
 
 def research_context():
     """Who the researcher is and what they work on (RESEARCH_CONTEXT in local_settings.py)."""
-    return (config.RESEARCH_CONTEXT or "").strip() or "not described (relate findings to engineering research in general)"
+    return (config.RESEARCH_CONTEXT or "").strip() or presets.fill("not described («NO_CONTEXT»)")
 
 
 def system_prompt(explain):
+    """The answer instructions: shared evidence rules, filled in for the subject preset (presets.py)."""
     if not explain:
-        return SYSTEM
-    return SYSTEM_EXPLAIN.replace("{RESEARCH}", research_context()) + reference_notes()
+        return presets.fill(SYSTEM)
+    return presets.fill(SYSTEM_EXPLAIN).replace("{RESEARCH}", research_context()) + reference_notes()
 
 
 def range_label(paper, pages):
@@ -413,7 +425,7 @@ def parse_citations(text, n_hits):
 
 
 # ---------------------------------------------------------------- study guides
-GUIDE_PROMPT = """You are a patient research tutor. Write a study guide that helps an engineering researcher properly UNDERSTAND the paper below. The paper's text is given with page labels such as (p. 4).
+GUIDE_PROMPT = """You are a patient research tutor. Write a study guide that helps «WHO» properly UNDERSTAND the paper below. The paper's text is given with page labels such as (p. 4).
 
 The researcher's work: {RESEARCH}
 
@@ -423,7 +435,7 @@ Use exactly these eight headings, in this order, and no others:
 ## Key concepts
 (This section is the glossary - do not add a separate glossary section.) Every technical term, quantity and acronym the paper relies on, as "- **term**: plain-language definition" in one or two lines, with units or "dimensionless".
 ## Method, step by step
-A numbered list of what the authors actually did: samples, setup, instruments, frequency range, conditions, analysis.
+A numbered list of what the authors actually did: «HOW».
 ## Key equations and models
 For each equation or model the paper uses: its name, what it relates, every symbol defined with its unit (or "dimensionless"), what it tells you, and the page where it appears so the reader can look at it. Do NOT copy equations out of the text - PDF text extraction garbles them. You may give the textbook form from the reference facts when the paper uses a standard model, introduced with "Standard form:". If the paper uses no equations, say so.
 ## Results
@@ -434,17 +446,17 @@ Only for the parts of the researcher's work this paper is genuinely relevant to;
 
 Rules:
 - Put the page label after every fact taken from the paper, e.g. (p. 4) - in every section, including "In one paragraph".
-- Explanations from your own general knowledge (definitions, intuition, physics) carry NO page label - that is how the reader tells them apart - so never put a page label on something the paper doesn't say.
-- Keep every number with the exact quantity and unit the paper gives it (e.g. a conductivity in S/m is not eps''; a median is not a mean). Only report numbers the paper states; never work numbers out yourself or assume groups are equal in size.
-- Never invent results, numbers or claims about the paper. If the paper is only reporting someone else's result, say so."""
+- Explanations from your own general knowledge (definitions, intuition, «BACKGROUND_SHORT») carry NO page label - that is how the reader tells them apart - so never put a page label on something the paper doesn't say.
+- Keep every number with the exact quantity and unit the paper gives it «UNIT_EG». Only report numbers the paper states; never work numbers out yourself or assume groups are equal in size.
+- Never invent results, numbers or claims about the paper. If the paper is only reporting someone else's result, say so.«FOCUS»"""
 
 
 def guide_system():
-    return (GUIDE_PROMPT.replace("{RESEARCH}", research_context())
+    return (presets.fill(GUIDE_PROMPT).replace("{RESEARCH}", research_context())
             + reference_notes())
 
 NOTES_PROMPT = """You are taking detailed study notes on one part of a research paper. The text has page labels such as (p. 4).
-Cover everything important in this part: aims, definitions of terms and symbols, method details (samples, setup, instruments, conditions), each equation or model used (its name, what it relates, its symbols and its page - do not copy the equation itself, PDF text garbles it), every numeric result with the exact quantity name, unit and conditions the paper gives (e.g. "conductivity 0.45e-2 to 1.6e-2 S/m"), what figures and tables show, and limitations. Keep the page label after each note. Write notes only, no introduction, at most 450 words."""
+Cover everything important in this part: aims, definitions of terms and symbols, method details («NOTE_METHOD»), each equation or model used (its name, what it relates, its symbols and its page - do not copy the equation itself, PDF text garbles it), every numeric result with the exact quantity name, unit and conditions the paper gives «NOTE_EG», what figures and tables show, and limitations. Keep the page label after each note. Write notes only, no introduction, at most 450 words."""
 
 GUIDE_DIRECT_CHARS = 26000      # papers up to ~8k tokens are read in one go (leaves room for careful thinking)
 NOTES_PART_CHARS = 22000        # longer papers are read in parts, then the guide is written from the notes
@@ -486,7 +498,7 @@ def guide_plan(paper, chunks):
 
 
 def notes_messages(head, part, i, n):
-    return [{"role": "system", "content": NOTES_PROMPT},
+    return [{"role": "system", "content": presets.fill(NOTES_PROMPT)},
             {"role": "user", "content": f"{head}\nPart {i} of {n} of the paper:\n\n{part}"}]
 
 

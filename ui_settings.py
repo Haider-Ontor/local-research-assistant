@@ -176,7 +176,21 @@ def retrieval():
 
 
 def research():
+    import presets
     st.markdown("### Your research")
+    st.markdown("**Subject**")
+    st.caption("What answers, Explain mode, study guides and figure explanations pay attention to. The evidence rules "
+               "are the same for every subject: answers come only from your papers, every claim is cited, and the AI "
+               "says when your papers don't cover something.")
+    keys = list(presets.PRESETS)
+    now = presets.current()
+    pick = st.radio("Subject", keys, index=keys.index(now), key="set_preset", label_visibility="collapsed",
+                    format_func=lambda k: presets.PRESETS[k]["label"] + (" (default)" if k == presets.DEFAULT else ""),
+                    captions=[presets.PRESETS[k]["about"] for k in keys])
+    if pick != now:
+        presets.choose(pick)
+        st.toast(f"Subject: {presets.PRESETS[pick]['label']} - used from the next answer.")
+    st.markdown("**What you work on**")
     ctx = (getattr(config, "RESEARCH_CONTEXT", "") or "").strip()
     if ctx:
         st.caption("What you work on - Explain mode, study guides and figure explanations relate findings to it:")
@@ -185,8 +199,7 @@ def research():
         st.caption("You haven't described what you work on. Adding a few lines lets Explain mode, study guides and "
                    "figure explanations relate findings to your work.")
     st.caption(f"It's set as RESEARCH_CONTEXT in local_settings.py ({config.APP_DIR}); edit it there and restart "
-               "the app. Subject presets (engineering, biomedical, social sciences, general) are planned for a later "
-               "version.")
+               "the app. Study guides already written keep the subject they were written with.")
 
 
 def storage():

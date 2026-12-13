@@ -514,7 +514,7 @@ def vision_up():
 
 
 # ---------------------------------------------------------------- the AI looks at a figure
-FIG_PROMPT = """You are a patient research tutor. You are shown ONE {what} from a research paper as an image, with its caption and the passages of the paper that discuss it. Help an engineering researcher properly UNDERSTAND it.
+FIG_PROMPT = """You are a patient research tutor. You are shown ONE {what} from a research paper as an image, with its caption and the passages of the paper that discuss it. Help «WHO» properly UNDERSTAND it.
 
 The researcher's work: {RESEARCH}
 
@@ -524,7 +524,7 @@ Write under these four headings:
 ### Main result
 What it shows: trends, comparisons, peaks, shifts, the best and worst cases. Give the key values.
 ### What this means
-Plain language for someone new to this exact topic: define every term, symbol and unit you use; explain the physics or intuition behind the result.
+Plain language for someone new to this exact topic: define every term, symbol and unit you use; «FIG_MEANS».
 ### Why it matters
 Why the authors show it and its limits and caveats. Then - only where it genuinely fits - how it could help the researcher's work described above. If it doesn't really relate to their work, say in one sentence that it is background and stop: never force a link.
 
@@ -534,7 +534,7 @@ Rules:
 - Never work out new numbers yourself: no unit conversions, no dB-to-ratio or percentage calculations, no differences or averages.
 - Explanations from your own general knowledge carry no page label.
 - Link it to the researcher's work only when the figure is about the same topic as one of their projects. Never draw analogies between unrelated topics (e.g. load forecasting is not "like" sensor power management).
-- Use LaTeX ($...$) for symbols."""
+- Use LaTeX ($...$) for symbols.«FOCUS»"""
 
 SHOWS = {
     "figure": "The kind of figure (graph, schematic, photo, map, flowchart...). For a graph: each axis with its quantity, unit and range, and what each line, marker, colour or panel represents. For a schematic or photo: the parts and how they connect.",
@@ -567,7 +567,8 @@ def context_passages(p, f, chunks, max_chars=3600):
 
 def explain_messages(p, f, chunks, png):
     import rag
-    system = FIG_PROMPT.replace("{what}", "table" if f["kind"] == "table" else "figure") \
+    import presets
+    system = presets.fill(FIG_PROMPT).replace("{what}", "table" if f["kind"] == "table" else "figure") \
                        .replace("{shows}", SHOWS[f["kind"]]) \
                        .replace("{RESEARCH}", rag.research_context()) + rag.reference_notes()
     from rag import page_label
