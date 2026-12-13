@@ -11,6 +11,18 @@
 
 Already using Research Assistant 1.2.0 or later? Press **⬆️ Update** in the sidebar (from 1.5.0 also under **⚙️ Settings → Application updates**). Older copies: run this installer.
 
+## New in 1.7.0 - your field, and scanned PDFs
+- **Subject presets** in **⚙️ Settings → Your research**: Engineering & Physical Sciences (the default - answers are
+  exactly as before), Biomedical & Life Sciences, Social Sciences & Humanities, and General research. A preset
+  changes what answers, Explain mode, study guides and figure explanations pay attention to in your field; the
+  evidence rules stay the same for all of them (only from your papers, every claim cited, nothing invented).
+- **Scanned PDFs can be read with OCR** (text recognition, on this computer). The Library marks papers whose pages
+  are pictures (📷) and offers **Read with OCR**, with progress and Cancel. Only that paper is re-read; the PDF isn't
+  changed, its details and study guide are kept, and if anything fails the paper stays as it was. The first time,
+  it installs RapidOCR (about 70 MB, needs the internet once); after that it works offline. About 8 s a page on a
+  laptop processor.
+- Short PDFs with real text aren't mistaken for scans; partly scanned papers have just those pages read.
+
 ## New in 1.6.0 - better search
 - **Re-ranking** (optional, local): a small re-ranking model reads the best matches next to your question and puts
   the passages that really answer it first. Download it in **⚙️ Settings → How your papers are searched**: BGE

@@ -198,3 +198,39 @@ Roadmap phase 1. Flow (retrieval.retrieve, used by Ask and tools/bench_retrieval
   answer says "searched N ways · re-ranked"; a short look-up says only "re-ranked"; switch both off - the caption
   has neither and answers are as in 1.5; stop the re-ranker (Task Manager, the llama-server on port 18433) - answers
   still come, Settings shows it failed/stopped with "Start re-ranking now".
+
+## Subject presets and optional OCR (v1.7.0, 2026-12-13)
+Roadmap phase 3.
+- presets.py: every prompt is one template with «SLOTS» (rag.SYSTEM, SYSTEM_EXPLAIN, GUIDE_PROMPT, NOTES_PROMPT,
+  figures.FIG_PROMPT), filled by `presets.fill()` at call time from the saved preset (data/settings.json "preset";
+  missing/unknown -> "engineering"). Slots: who the researcher is, what "exact details" are, what a method looks
+  like, what background knowledge is, example units/notes, plus FOCUS - extra field rules (empty for Engineering).
+  The evidence rules are shared text. tests/test_presets.py checks: Engineering == the 1.6 prompts character for
+  character (tests/data/prompts_v1_6.json), every preset keeps the core rules, no slot left unfilled. Picker:
+  ⚙️ Settings → Your research (takes effect from the next answer; existing study guides keep their wording).
+- ocr.py: `check(doc)` per paper - a page is "scanned" when it has < OCR_PAGE_WORDS (25) words and images cover
+  >= 40% of it; OCR is suggested when the paper has < OCR_MIN_WORDS (80) words AND at least half its pages are
+  scanned, or when >= OCR_SCANNED_SHARE (30%, min 2) of its pages are scanned (config.py). A short PDF with real
+  text and no page pictures isn't flagged; nor is one full-page figure. Stored as JSON in the new `papers.ocr`
+  column (indexer.migrate), filled at indexing, and for older papers by `indexer.check_scans` (in update_index and
+  once in the background at app start; it bumps updated_at only for flagged papers so the Library reloads).
+  On the owner's library: exactly the 2 'no-text' papers flagged, 0 of 103 text papers.
+- OCR engine: RapidOCR 3.x (`rapidocr`, Apache-2.0, PP-OCR models inside the wheel, onnxruntime - already present
+  via pymupdf). rapidocr_onnxruntime doesn't support Python 3.13. Installed on first use into the app's venv with
+  tools/uv (`ocr.install`), ~10 s; then offline (tested with no route to model hosts). Pages rendered at
+  OCR_DPI=200; snippets with score < 0.5 dropped; reading order handles two columns (`_lines`). ~6-9 s a page on
+  the Ryzen 7 260 CPU.
+- pymupdf4llm OCRs pages by itself once an OCR engine is installed ("Using RapidOCR & Tesseract..."): md_segments
+  now calls to_markdown(..., use_ocr=False) (2.0 and 2.2 both accept it), so OCR only happens when asked for.
+- Job (`ocr.start`, one at a time, background thread): install if needed -> recognise the scanned pages (all pages
+  for a no-text paper) with progress/ETA and Cancel (checked between pages; cancel writes nothing) -> save
+  data/ocr/<sha1>.json (atomic) -> `indexer.rechunk` that paper only (keeps id, metadata, study guide, figures);
+  any exception rolls the transaction back, so the old passages stay. extract_pieces(doc, ocr_pages) replaces only
+  the recognised pages' passages; index_one/rechunk reuse the saved text for the same file (sha1), so a re-read of
+  the library keeps OCR results. ui_ocr.py: Library notice, 📷 status column, per-paper panel with a 1 s fragment.
+- Tested on the laptop: both scanned papers read (5 pages: 3,934 words, 22 passages, 62 s incl. install; 7 pages:
+  5,249 words, 29 passages, 41 s); questions about them now rank them first; Cancel after 2 of 7 pages left the
+  paper unchanged with no saved text; a simulated failure while storing (search model "stopped") left the paper's 22
+  passages and keyword rows untouched. tests/test_ocr.py: detection rules, page replacement, column order.
+- Not tested: OCR on a GPU (RapidOCR here is CPU-only), non-English scans (the bundled models are Chinese/English),
+  very large scans (time grows linearly), the in-app install with no internet (fails with a message; paper unchanged).

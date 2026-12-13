@@ -25,6 +25,8 @@ entirely on your computer.**
 - **Private** - your papers, questions and answers never leave the computer; it works offline after setup.
 - **Picks a model for your computer** - suggests, downloads and runs open models (Qwen, Gemma, Mistral, GLM and
   any GGUF model from Hugging Face) on NVIDIA, AMD or Intel graphics, cards or integrated.
+- **Works for your field** - presets for engineering, biomedical, social sciences and general research; scanned
+  PDFs can be read with optional OCR on this computer.
 - **Four themes**, automatic updates, and a guided first start.
 
 ## Install

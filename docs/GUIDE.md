@@ -135,6 +135,12 @@ this** under the answer lists the ones that matched but didn't fit. Two optional
   also searched with up to three rewordings the answer model writes (about 1 s). They can only add papers the
   question itself missed; they're never shown to the model as evidence.
 
+**Scanned PDFs:** a PDF whose pages are pictures has no text to search. The Library marks it 📷 (also when only some
+pages are scanned) and offers **Read with OCR**: the text is recognised on this computer (RapidOCR, installed the
+first time you use it - about 70 MB; then offline), about 8 seconds a page, with a progress bar and Cancel. Only that
+paper is re-read, the PDF isn't changed, and the recognised text is kept in `data\ocr\` so re-reading the library
+later doesn't redo it. Recognised text can contain mistakes: check quotes and numbers against the page.
+
 **One readable file per paper:** `data\papers_md\` holds a Markdown file for each paper (details, abstract, full
 text with `[p. 4]` page markers, tables and figures, references) and `INDEX.md` listing them all. They're kept up to
 date with the index, so you - or any other AI tool - can read a paper without the PDF.
@@ -227,7 +233,9 @@ page to look at - equations are clearest on the page itself), results, limitatio
 - **How your papers are searched** - re-ranking on/off and its model (with downloads), rewordings for broad
   questions on/off, advanced numbers (passages the re-ranker reads, rewordings, matches merged), and re-reading
   papers indexed before 1.6 so their passages can run across pages. **Your research** - shows your research context
-  (edit it in `local_settings.py`).
+  (edit it in `local_settings.py`) and the **subject**: Engineering & Physical Sciences (default), Biomedical & Life
+  Sciences, Social Sciences & Humanities or General research. The subject tunes what answers, Explain, study guides
+  and figure explanations focus on; the evidence and citation rules are the same for all.
 - **Privacy and storage** - what stays on the computer, the few things that use the internet, and the size and
   location of your papers, the app's data, models and engine, each with an **Open** button.
 
@@ -261,7 +269,8 @@ start).
 ## Files
 `app.py` (interface) · `themes.py` (themes and the app's styles) · `prefs.py` (settings saved by the app, in
 `data\settings.json`) · `ui_settings.py` (⚙️ Settings tab) · `ui_setup.py` (setup page, 🧠 Models tab, updates) ·
-`retrieval.py` (the search pipeline behind Ask: rewordings, re-ranking, passage mix) · `rag.py` (search, answers, guides, page images,
+`retrieval.py` (the search pipeline behind Ask: rewordings, re-ranking, passage mix) · `presets.py` (subject
+presets for the prompts) · `ocr.py` + `ui_ocr.py` (scanned PDFs: detection, OCR, Library panel) · `rag.py` (search, answers, guides, page images,
 number check) · `indexer.py` (PDF processing) · `figures.py` (tables and figures) · `models.py` (finding models,
 GPU memory estimates) · `hardware.py` (graphics card, memory, engine build) · `catalog.py` + `catalog.json`
 (suggested models) · `hub.py` (Hugging Face) · `downloads.py` (background downloads, engine install) ·
@@ -270,4 +279,5 @@ LaTeX/BibTeX) · `services.py` (AI engine) · `start.py` (startup) · `config.py
 `local_settings.example.py` (template for your own settings) · `tools\install.ps1` (installs Python and the
 libraries) · `tools\update_catalog.py` (rebuilds catalog.json) · `tools\bench_retrieval.py` (search benchmark on
 your own questions) · `data\index.db` (the index; delete it to rebuild) ·
-`data\bibliography.json` (your reference list) · `data\settings.json` (theme, search settings) · `data\engine-*.log` (engine logs).
+`data\bibliography.json` (your reference list) · `data\settings.json` (theme, search settings, subject) ·
+`data\ocr\` (text recognised from scanned PDFs) · `data\engine-*.log` (engine logs).
